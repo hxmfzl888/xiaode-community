@@ -12,14 +12,22 @@
     http://127.0.0.1:8000/admin
 """
 import os
+# SEC_FIX: 自动加载 .env（必须在其他模块读取环境变量之前）
+try:
+    from dotenv import load_dotenv as _ld
+    _ld(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+except Exception:
+    pass
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .database import Base, engine
+from app.routers import detail_router, medal_router
 from .routers import (
+    red_packet_router,
     coins_router,
     auth_router,
     moments_router,
@@ -35,9 +43,14 @@ from .routers import (
     weather_router,
     task_router,
     admin_router,
+    polls_router,
+    frames_router,
     game_router,
     apps_router,
     resources_router,
+    qq_relay,
+    agg_auth,  # AGG_AUTH_V1
+    agg_bind,  # AGG_BIND_V2
     tools_router,
     search_router,
     ai_router,
@@ -66,10 +79,32 @@ app = FastAPI(
     version="2.0.0",
 )
 
-# 允许跨域（App / 浏览器调试都需要）
+# API_TOKEN_GUARD_V1: 普通 API 口令校验（灰度期默认关闭）
+from .api_guard import ApiKeyMiddleware  # noqa: E402
+app.add_middleware(ApiKeyMiddleware)
+
+# SEC_CORS_WHITELIST: 跨域白名单（不再使用 *）
+# App 使用 Bearer Token（非 Cookie），跨域风险本来就低；这里进一步收紧。
+import os as _os2
+_DEFAULT_ORIGINS = [
+    "https://example.com",
+    "https://example.com",
+    "https://api.example.com",
+    "https://bank.example.com",
+    "https://jlb.example.com",
+    "https://example.com",
+    "https://xiaode.i520.gay",
+]
+_env_origins = (_os2.environ.get("XIAODE_CORS_ORIGINS") or "").strip()
+if _env_origins:
+    CORS_ORIGINS = [x.strip() for x in _env_origins.split(",") if x.strip()]
+else:
+    CORS_ORIGINS = _DEFAULT_ORIGINS
+# 安卓原生 App 请求不带 Origin（或为 null），CORS 不生效，无需放行
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -92,6 +127,118 @@ class _GuardedStatic(StaticFiles):
 app.mount("/static", _GuardedStatic(directory=STATIC_DIR), name="static")
 
 # 路由注册
+from .routers import popup_router
+from .routers import public_overview  # PUBLIC_OVERVIEW_V1
+
+# ================= SEC_RATELIMIT_V1 =================
+# 全站 API 限流：同 IP 60 次/分钟；登录注册 5 次/5 分钟
+# 超限返回 429 Too Many Requests
+from .sec_hardening import check_rate, get_real_ip  # noqa: E402
+
+
+@app.middleware("http")
+async def _sec_ratelimit(request, call_next):
+    path = request.url.path or ""
+    hit = check_rate(request, path)
+    if hit:
+        limit, window = hit
+        from fastapi.responses import JSONResponse
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": "请求过于频繁，请稍后再试",
+                "limit": limit,
+                "window": window,
+            },
+            headers={
+                "Retry-After": str(window),
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Window": str(window),
+            },
+        )
+    response = await call_next(request)
+    # 回写剩余额度，方便客户端自适应
+    try:
+        response.headers["X-Real-IP"] = get_real_ip(request)
+    except Exception:
+        pass
+    return response
+
+
+# ================= /SEC_RATELIMIT_V1 =================
+# ================= SEC_ADMIN_OPLOG =================
+# 记录所有 /api/admin 下的写操作（POST/PUT/PATCH/DELETE），用于事后溯源
+@app.middleware("http")
+async def _sec_admin_oplog(request, call_next):
+    response = await call_next(request)
+    try:
+        p = request.url.path or ""
+        m = request.method.upper()
+        if p.startswith("/api/admin/") and m in ("POST", "PUT", "PATCH", "DELETE"):
+            from .database import SessionLocal
+            from .models import AdminOpLog
+            from .auth import decode_token
+            aid, aname = 0, ""
+            auth = request.headers.get("authorization") or ""
+            if auth.lower().startswith("bearer "):
+                payload = decode_token(auth[7:].strip())
+                if payload:
+                    try:
+                        aid = int(payload.get("sub") or 0)
+                    except Exception:
+                        aid = 0
+                    aname = str(payload.get("username") or "")
+            xff = request.headers.get("x-forwarded-for") or ""
+            ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "")
+            db = SessionLocal()
+            try:
+                db.add(AdminOpLog(
+                    admin_id=aid, admin_name=aname[:80], method=m,
+                    path=p[:300], query=str(request.url.query or "")[:400],
+                    ip=ip[:64], status_code=int(response.status_code),
+                ))
+                db.commit()
+            finally:
+                db.close()
+    except Exception:
+        pass
+    return response
+# ================= /SEC_ADMIN_OPLOG =================
+
+
+# ================= SEC_SECURITY_HEADERS =================
+# 安全响应头：防点击劫持 / MIME 嗅探 / XSS + 敏感接口禁缓存
+@app.middleware("http")
+async def _sec_security_headers(request, call_next):
+    response = await call_next(request)
+    try:
+        h = response.headers
+        # 防点击劫持
+        if "x-frame-options" not in h:
+            h["X-Frame-Options"] = "DENY"
+        # 防 MIME 嗅探
+        if "x-content-type-options" not in h:
+            h["X-Content-Type-Options"] = "nosniff"
+        # 防 XSS：只作用于接口，静态页面用较宽松策略避免误伤
+        p = request.url.path or ""
+        if "content-security-policy" not in h:
+            if p.startswith("/api/"):
+                h["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+            else:
+                h["Content-Security-Policy"] = "frame-ancestors 'none'"
+        # Referrer 策略
+        if "referrer-policy" not in h:
+            h["Referrer-Policy"] = "no-referrer-when-downgrade"
+        # 敏感接口禁止缓存（防退出后按后退键看到数据）
+        if p.startswith("/api/"):
+            h["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            h["Pragma"] = "no-cache"
+    except Exception:
+        pass
+    return response
+# ================= /SEC_SECURITY_HEADERS =================
+
+app.include_router(popup_router.router)
 app.include_router(auth_router.router)
 app.include_router(moments_router.router)
 app.include_router(diaries_router.router)
@@ -106,14 +253,23 @@ app.include_router(vip_router.router)
 app.include_router(weather_router.router)
 app.include_router(task_router.router)
 app.include_router(admin_router.router)
+app.include_router(public_overview.router)  # PUBLIC_OVERVIEW_V1 发布页公开统计
+app.include_router(polls_router.router)
+app.include_router(frames_router.router)
 app.include_router(game_router.router)
 app.include_router(apps_router.router)
 app.include_router(resources_router.router)
+app.include_router(qq_relay.router)  # QQ_AUTH_V1 QQ 登录中转站
+app.include_router(agg_auth.router)  # AGG_AUTH_V1 智链聚合登录
+app.include_router(agg_bind.router)  # AGG_BIND_V2 聚合绑定管理
 app.include_router(tools_router.router)
 app.include_router(splash_router.router)
+app.include_router(detail_router.router)
+app.include_router(medal_router.router)
 app.include_router(search_router.router)
 app.include_router(ai_router.router)
 app.include_router(qr_router.router)
+app.include_router(red_packet_router.router)
 app.include_router(social_router.router)
 app.include_router(reviewer_router.router)
 app.include_router(ads_router.router)
@@ -123,8 +279,32 @@ app.include_router(coins_router.router)
 
 
 @app.get("/", tags=["系统"], summary="服务信息")
-def root():
+async def root(request: Request,
+               code: str = "",
+               type: str = "qq",
+               error: str = "",
+               state: str = ""):  # QQ_ROOT_DISPATCH_V1
     """打开网址首页时返回的服务概览。"""
+    # QQ_ROOT_DISPATCH_V1: 平台只允许填纯域名时会回调 /?code=xxx，
+    # 这里先分流给 QQ 回调处理器，避免被首页 JSON 吃掉。
+    if code or error:
+        try:
+            from .routers.qq_relay import qq_callback
+            from .database import get_db as _get_db
+            _gen = _get_db()
+            _db = next(_gen)
+            try:
+                return await qq_callback(
+                    request=request, code=code, type=type,
+                    error=error, db=_db,
+                )
+            finally:
+                try:
+                    _gen.close()
+                except Exception:
+                    pass
+        except Exception:
+            import logging; logging.getLogger("uvicorn").warning("QQ_ROOT_DISPATCH_ERR: %r", __import__("sys").exc_info())
     return {
         "ok": True,
         "service": "小德日历 API",
@@ -133,7 +313,7 @@ def root():
         "description": "为「小德日历」App 提供 账号登录 / 朋友圈(动态) / 日记(云端) / 头像 / 评论 / 公告 接口",
         "docs": "/docs",
         "redoc": "/redoc",
-        "admin_page": "/admin",
+        "admin_page": "/x7Kq2mZp9vRtLx4nW",
         "health": "/api/health",
         "modules": {
             "认证": {
@@ -188,7 +368,15 @@ def _serve(name):
     path = os.path.join(STATIC_DIR, name)
     if not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="页面不存在")
-    return FileResponse(path)
+    # HTML_NOCACHE_V1: 后台页面禁止缓存，避免浏览器拿到旧版卡住
+    return FileResponse(
+        path,
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        },
+    )
 
 
 @app.get("/web", include_in_schema=False)
@@ -203,19 +391,27 @@ def terms_page():
     return _serve("terms.html")
 
 
+# ADMIN_OBSCURE_V1: 旧 /admin 跳到新地址（防自己忘记，确认后可删）
 @app.get("/admin", include_in_schema=False)
+@app.get("/admin/lite", include_in_schema=False)
+@app.get("/admin/old", include_in_schema=False)
+def _admin_legacy_redirect():
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/x7Kq2mZp9vRtLx4nW", status_code=307)
+
+@app.get("/x7Kq2mZp9vRtLx4nW", include_in_schema=False)
 def admin_page():
     """主后台（新）"""
     return _serve("admin_new.html")
 
 
-@app.get("/admin/lite", include_in_schema=False)
+@app.get("/x7Kq2mZp9vRtLx4nW/lite", include_in_schema=False)
 def admin_lite_page():
     """精简版审核台（兼容 Android 4.4）"""
     return _serve("admin_lite.html")
 
 
-@app.get("/admin/old", include_in_schema=False)
+@app.get("/x7Kq2mZp9vRtLx4nW/old", include_in_schema=False)
 def admin_old_page():
     """旧版管理后台（兼容保留）"""
     return _serve("admin.html")

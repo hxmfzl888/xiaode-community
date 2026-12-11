@@ -98,6 +98,36 @@ input:focus,select:focus,textarea:focus{border-color:var(--pri)}
 #cdkTa{width:100%;height:46vh;border:1px solid #e3e7f0;border-radius:10px;padding:12px;font-family:monospace;font-size:13px;line-height:1.7;resize:none;box-sizing:border-box;background:#fafbfe}
 .cdkX{background:none;border:0;font-size:22px;cursor:pointer;color:#8a93a6}
 </style>
+<style>
+/* ===== 举报管理样式 ===== */
+.rpt-card{background:#fff;border:1px solid #eef0f4;border-radius:14px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+.rpt-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid #f3f4f6}
+.rpt-meta{font-size:12.5px;color:#94a3b8}
+.rpt-tgt{background:#f8fafc;border:1px solid #eef0f4;border-radius:12px;padding:14px;margin-bottom:12px}
+.rpt-row{display:flex;gap:12px;align-items:flex-start}
+.rpt-ico{width:52px;height:52px;border-radius:13px;object-fit:cover;background:#e5e7eb;flex-shrink:0}
+.rpt-ico-round{border-radius:50%}
+.rpt-ico-ph{display:flex;align-items:center;justify-content:center;font-size:22px}
+.rpt-title{font-size:15px;font-weight:700;color:#111827;margin-bottom:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rpt-sub{font-size:12.5px;color:#94a3b8;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.rpt-chip{display:inline-block;padding:1px 8px;border-radius:8px;background:#eef2ff;color:#6366f1;font-size:11.5px;font-weight:600}
+.rpt-sum{font-size:13px;color:#64748b;margin-top:6px;line-height:1.6;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.rpt-link{margin-top:10px;padding-top:10px;border-top:1px dashed #e5e7eb;font-size:12.5px;display:flex;gap:8px;align-items:baseline}
+.rpt-link span{color:#94a3b8;flex-shrink:0}
+.rpt-link a{color:#8b5cf6;text-decoration:none;word-break:break-all;line-height:1.5}
+.rpt-link a:hover{text-decoration:underline}
+.rpt-tag{display:inline-block;padding:2px 10px;border-radius:9px;background:#f3eeff;color:#8b5cf6;font-size:12px;font-weight:600}
+.rpt-honor{display:inline-block;padding:2px 10px;border-radius:9px;background:#fff7ed;color:#f59e0b;font-size:12px;font-weight:600}
+.rpt-bgwrap{margin-top:12px;padding-top:12px;border-top:1px dashed #e5e7eb}
+.rpt-bglabel{font-size:12px;color:#94a3b8;margin-bottom:8px}
+.rpt-bg{width:100%;max-height:160px;object-fit:cover;border-radius:10px;border:1px solid #eef0f4}
+.rpt-reason{font-size:14px;color:#1f2937;margin-bottom:8px;line-height:1.6}
+.rpt-rlabel{display:inline-block;padding:1px 8px;border-radius:8px;background:#fef2f2;color:#dc2626;font-size:12px;font-weight:700;margin-right:8px}
+.rpt-detail{font-size:13px;color:#64748b;background:#fafbfc;border-radius:8px;padding:9px 12px;margin-bottom:8px;line-height:1.6}
+.rpt-reporter{font-size:12.5px;color:#94a3b8;margin-top:4px}
+.rpt-actions{display:flex;gap:10px;margin-top:14px;padding-top:13px;border-top:1px solid #f3f4f6}
+.rpt-actions .btn2{padding:7px 16px;font-size:13px}
+</style>
 </head>
 <body>
 
@@ -281,6 +311,10 @@ var MENU=[
   {k:"notice",ic:"📢",t:"公告管理"},
   {k:"notifs",ic:"🔔",t:"通知管理"},
   {k:"update",ic:"🔄",t:"更新管理"},
+  {k:"medals",ic:"🏅",t:"勋章管理"},
+  {k:"bgaudit",ic:"🖼️",t:"背景图审核"},
+  {k:"avaudit",ic:"🧑",t:"头像审核"},/* AVATAR_ADMIN_UI */
+  {k:"popups",ic:"📱",t:"弹窗管理"},
   {k:"ads",ic:"📣",t:"广告管理"},
   {k:"splash",ic:"📺",t:"开屏广告"}
 ];
@@ -429,7 +463,10 @@ async function loadUsers(){
   $("ulist").innerHTML=list.map(function(u){
     var vip=u.is_vip?"<span class='tag appr'>会员</span>":"";var ad=u.is_admin?"<span class='tag pend'>管理员</span>":"";
     var bn=u.is_banned?"<span class='tag rej'>已封禁</span>":"";
+    /* ADMIN_EMAIL_V1: 显示绑定邮箱 */
+    var em = u.email ? ("<span style='color:#7fd1ff'>📧 "+esc(u.email)+"</span>") : "<span style='color:#888'>📧 未绑定</span>";
     return "<div class=item><div class=m><b>#"+u.id+"</b> "+esc(u.username)+" · "+esc(u.nickname||"")+" "+vip+ad+bn+"</div>"+
+    "<div class=muted style='margin-bottom:4px'>"+em+"</div>"+
     "<div class=muted style='margin-bottom:8px'>等级 Lv"+u.level+" · 经验 "+u.exp+" · 余额 "+u.balance+" · 注册 "+fmtTime(u.created_at)+"</div>"+
     "<div style='display:flex;gap:6px;flex-wrap:wrap'>"+
     "<button class='btn2 g' style='padding:6px 12px;font-size:13px' onclick='resetPwd("+u.id+")'>重置密码</button>"+
@@ -754,12 +791,20 @@ R.moments=async function(){
   if($("mst"))$("mst").value=_mst;
   await loadMoments();
 };
+/* VID_FIX_V1: 后台统一视频渲染 */
+function vidsHtml(vids){
+  if(!vids||!vids.length)return "";
+  return vids.map(function(u){
+    return "<video class=vid-t src='"+u+"' controls preload=metadata playsinline "+
+           "style='width:180px;height:135px;border-radius:8px;object-fit:cover;vertical-align:top;margin:4px 6px 0 0;background:#000'></video>";
+  }).join("");
+}
 async function loadMoments(){
   var p="/api/admin/moments"+( _mst?("?status="+_mst):"");
   var list=await api(p);
   if(!list.length){$("mlist").innerHTML="<div class=empty>没有帖子</div>";return;}
   $("mlist").innerHTML=list.map(function(m){
-    var imgs=(m.images||[]).map(function(u){return "<img class=img-t src='"+u+"'>";}).join("");
+    var imgs=(m.images||[]).map(function(u){return "<img class=img-t src='"+u+"'>";}).join("")+vidsHtml(m.videos);
     return "<div class=item><div class=m>#"+m.id+" · 作者:"+(m.user_id||m.author_id||"?")+" · "+fmtTime(m.created_at)+" "+statusTag(m.status)+"</div>"+
     "<div style='font-weight:600;margin-bottom:4px'>"+esc(m.title||"(无标题)")+"</div>"+
     "<div style='margin-bottom:6px'>"+esc(m.content||"")+"</div>"+imgs+
@@ -790,7 +835,7 @@ async function loadAuditM(){
   var list=await api("/api/admin/moments?status=pending");
   if(!list.length){$("alist").innerHTML="<div class=empty>没有待审帖子</div>";return;}
   $("alist").innerHTML=list.map(function(m){
-    var imgs=(m.images||[]).map(function(u){return "<img class=img-t src='"+u+"'>";}).join("");
+    var imgs=(m.images||[]).map(function(u){return "<img class=img-t src='"+u+"'>";}).join("")+vidsHtml(m.videos);
     return "<div class=item><div class=m>#"+m.id+" · 作者:"+(m.user_id||"?")+" · "+fmtTime(m.created_at)+"</div>"+
     "<div style='font-weight:600'>"+esc(m.title||"(无标题)")+"</div><div>"+esc(m.content||"")+"</div>"+imgs+
     "<div style='margin-top:8px'><button class='btn2 k' style='padding:6px 12px;font-size:13px' onclick='rvM("+m.id+",1)'>通过</button><button class='btn2 r' style='padding:6px 12px;font-size:13px' onclick='rvM("+m.id+",0)'>驳回</button></div></div>";
@@ -854,32 +899,396 @@ async function delC(id){
 
 
 /* ===== 举报管理 ===== */
-var _rst="pending";
-R.reports=async function(){
-  var h="<div class=card><div class=row>";
-  h+="<select id=rst onchange='_rst=this.value;R.reports()'>";
-  h+="<option value='pending'>待处理</option><option value='handled'>已处理</option><option value='dismissed'>已忽略</option><option value=''>全部</option>";
-  h+="</select><button class='btn2 g' onclick='R.reports()'>刷新</button></div>";
-  h+="<div id=rlist><div class=empty>加载中...</div></div></div>";
-  $("content").innerHTML=h;if($("rst"))$("rst").value=_rst;
-  await loadReports();
+var _rst = "pending";
+var _rtt = "";
+
+var RTYPE_NAMES = {
+  moment: "帖子", app: "应用", resource: "资源",
+  user: "个人主页", profile: "个人主页", comment: "评论", channel: "频道"
 };
-async function loadReports(){
-  var list=await api("/api/admin/reports?status="+_rst);
-  if(!list.length){$("rlist").innerHTML="<div class=empty>没有举报</div>";return;}
-  $("rlist").innerHTML=list.map(function(r){
-    return "<div class=item><div class=m>#"+r.id+" · 类型:"+esc(r.target_type)+" · 目标ID:"+r.target_id+" · 举报者:"+(r.reporter_id||"?")+" · "+fmtTime(r.created_at)+" "+statusTag(r.status)+"</div>"+
-    "<div style='font-weight:600'>"+esc(r.reason||"")+"</div>"+
-    (r.snapshot?"<div class=muted>内容："+esc(r.snapshot)+"</div>":"")+
-    (r.detail?"<div>"+esc(r.detail)+"</div>":"")+
-    "<div style='margin-top:8px'>"+(r.status==="pending"?
-      "<button class='btn2 g' style='padding:6px 12px;font-size:13px' onclick='hR("+r.id+",\"clean\")'>无违规</button><button class='btn2 k' style='padding:6px 12px;font-size:13px' onclick='hR("+r.id+",\"violation\")'>有违规并删除</button>":"")+
-    "</div></div>";
+var RTYPE_COLORS = {
+  moment: "#6366f1", app: "#8b5cf6", resource: "#10b981",
+  user: "#f59e0b", profile: "#f59e0b", comment: "#06b6d4", channel: "#ec4899"
+};
+
+function rTypeBadge(t) {
+  var n = RTYPE_NAMES[t] || t || "未知";
+  var c = RTYPE_COLORS[t] || "#6b7280";
+  return "<span style='display:inline-block;padding:2px 9px;border-radius:10px;background:" +
+    c + "18;color:" + c + ";font-size:12px;font-weight:700'>" + n + "</span>";
+}
+
+function fmtSize(b) {
+  b = b || 0;
+  if (b <= 0) return "";
+  if (b < 1024) return b + " B";
+  if (b < 1048576) return (b / 1024).toFixed(1) + " KB";
+  if (b < 1073741824) return (b / 1048576).toFixed(1) + " MB";
+  return (b / 1073741824).toFixed(2) + " GB";
+}
+
+/* 渲染被举报对象卡片 */
+function renderTarget(info, ttype) {
+  if (!info) return "";
+  if (info.exists === false) {
+    return "<div class=rpt-tgt style='border-color:#fecaca;background:#fef2f2'>" +
+      "<div style='color:#dc2626;font-size:13px;font-weight:600'>⚠ 被举报内容已不存在（可能已被删除）</div></div>";
+  }
+  var h = "<div class=rpt-tgt>";
+
+  if (ttype === "app" || ttype === "resource") {
+    // 应用/资源：图标 + 名称 + 下载链接
+    h += "<div class=rpt-row>";
+    h += info.icon
+      ? "<img src='" + esc(info.icon) + "' class=rpt-ico onerror=\"this.style.display='none'\">"
+      : "<div class=rpt-ico rpt-ico-ph>" + (ttype === "app" ? "📱" : "📦") + "</div>";
+    h += "<div style='flex:1;min-width:0'>";
+    h += "<div class=rpt-title>" + esc(info.title || "(无名称)") + "</div>";
+    h += "<div class=rpt-sub>";
+    if (info.category) h += "<span class=rpt-chip>" + esc(info.category) + "</span>";
+    if (info.size) h += "<span class=rpt-chip>" + fmtSize(info.size) + "</span>";
+    if (info.status) h += "<span class=rpt-chip>状态 " + esc(info.status) + "</span>";
+    h += "</div>";
+    if (info.summary) h += "<div class=rpt-sum>」" + esc(info.summary) + "</div>";
+    h += "</div></div>";
+    if (info.link) {
+      h += "<div class=rpt-link><span>下载链接</span><a href='" + esc(info.link) +
+        "' target='_blank' rel='noopener'>" + esc(info.link) + "</a></div>";
+    }
+    if (info.uploader_id) {
+      h += "<div class=rpt-sub style='margin-top:6px'>上传者 UID " + info.uploader_id + "</div>";
+    }
+  } else if (ttype === "user" || ttype === "profile") {
+    // 个人主页：头像 + 名称 + 个性标签 + 背景图
+    h += "<div class=rpt-row>";
+    h += info.icon
+      ? "<img src='" + esc(info.icon) + "' class='rpt-ico rpt-ico-round'>"
+      : "<div class='rpt-ico rpt-ico-round rpt-ico-ph'>👤</div>";
+    h += "<div style='flex:1;min-width:0'>";
+    h += "<div class=rpt-title>" + esc(info.title || "(无昵称)") + "</div>";
+    h += "<div class=rpt-sub>UID " + esc(info.uid || "") + "</div>";
+    if (info.honor) {
+      h += "<div style='margin-top:4px'><span class=rpt-honor>🔖 " + esc(info.honor) + "</span></div>";
+    }
+    if (info.customize) {
+      h += "<div style='margin-top:4px'><span class=rpt-tag>" + esc(info.customize) + "</span></div>";
+    } else {
+      h += "<div class=rpt-sub style='margin-top:4px'>未设置个性标签</div>";
+    }
+    h += "</div></div>";
+    // 背景图
+    if (info.page_bg) {
+      h += "<div class=rpt-bgwrap><div class=rpt-bglabel>主页背景图（" +
+        (info.page_bg_status === "approved" ? "已通过" : info.page_bg_status === "pending" ? "待审核" : "未通过") +
+        "）</div><img src='" + esc(info.page_bg) + "' class=rpt-bg'></div>";
+    } else {
+      h += "<div class=rpt-sub style='margin-top:8px'>未设置主页背景图</div>";
+    }
+  } else if (ttype === "comment") {
+    h += "<div class=rpt-row>";
+    h += info.icon
+      ? "<img src='" + esc(info.icon) + "' class='rpt-ico rpt-ico-round'>"
+      : "<div class='rpt-ico rpt-ico-round rpt-ico-ph'>💬</div>";
+    h += "<div style='flex:1;min-width:0'>";
+    h += "<div class=rpt-title>评论内容</div>";
+    h += "<div class=rpt-sum>」" + esc(info.summary || info.title || "") + "</div>";
+    h += "</div></div>";
+  } else {
+    // 帖子
+    h += "<div class=rpt-row>";
+    h += info.icon
+      ? "<img src='" + esc(info.icon) + "' class='rpt-ico rpt-ico-round'>"
+      : "<div class='rpt-ico rpt-ico-round rpt-ico-ph'>📝</div>";
+    h += "<div style='flex:1;min-width:0'>";
+    h += "<div class=rpt-title>" + esc(info.title || "(无标题)") + "</div>";
+    if (info.summary) h += "<div class=rpt-sum>」" + esc(info.summary) + "</div>";
+    h += "</div></div>";
+  }
+
+  h += "</div>";
+  return h;
+}
+
+
+
+/* ================== AVATAR_ADMIN_UI 头像审核 ================== */
+if (typeof _avSt === "undefined") var _avSt = "pending";
+R.avaudit = async function () {
+  var h = "<div class=card>";
+  h += "<div class=row>";
+  h += "<select id=avs onchange='_avSt=this.value;R.avaudit()'>";
+  h += "<option value='pending'>待审核</option>";
+  h += "<option value='approved'>已通过</option>";
+  h += "<option value='rejected'>已驳回</option>";
+  h += "<option value='all'>全部</option>";
+  h += "</select>";
+  h += "<button class='btn2 g' onclick='R.avaudit()'>刷新</button>";
+  h += "<span class=rpt-meta style='margin-left:auto'>头像上传后仅本人可见，审核通过后其他人才能看到</span>";
+  h += "</div>";
+  h += "<div id=avlist><div class=empty>加载中...</div></div>";
+  h += "</div>";
+  $("content").innerHTML = h;
+  if ($("avs")) $("avs").value = _avSt;
+  await loadAvAudit();
+};
+async function loadAvAudit() {
+  var list;
+  try {
+    var d = await api("/api/admin/avatars/pending?st=" + encodeURIComponent(_avSt));
+    list = Array.isArray(d) ? d : ((d && d.items) ? d.items : []);
+  } catch (e) {
+    var el0 = $("avlist");
+    if (el0) el0.innerHTML = "<div class=empty>加载失败：" + esc(e.message) + "</div>";
+    return;
+  }
+  var el = $("avlist");
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = "<div class=empty>暂无头像记录</div>";
+    return;
+  }
+  el.innerHTML = list.map(function (u) {
+    var st = u.status || "approved";
+    var stTag = st === "pending" ? "<span class='tag y'>待审核</span>"
+      : st === "approved" ? "<span class='tag g'>已通过</span>"
+        : "<span class='tag k'>已驳回</span>";
+    var h = "<div class=rpt-card>";
+    h += "<div class=rpt-head>";
+    h += "<img src='" + esc(u.avatar || "") + "' class=bg-ava onerror=\"this.style.visibility='hidden'\">";
+    h += "<div style='display:flex;flex-direction:column;gap:2px'>";
+    h += "<b style='font-size:14px'>" + esc(u.nickname || u.username || "") + "</b>";
+    h += "<span class=rpt-meta>UID " + esc(u.uid || "-") + " · @" + esc(u.username || "") + "</span>";
+    h += "</div>";
+    h += "<span style='margin-left:auto'>" + stTag + "</span>";
+    h += "</div>";
+    h += "<div class=bg-prev style='display:flex;justify-content:center'>";
+    h += "<img src='" + esc(u.avatar || "") + "' onclick=\"window.open(this.src,'_blank')\" style='width:120px;height:120px;border-radius:50%;object-fit:cover;cursor:zoom-in;background:#eee'>";
+    h += "</div>";
+    if (st === "rejected" && u.reason) {
+      h += "<div class=rpt-detail>驳回原因：" + esc(u.reason) + "</div>";
+    }
+    h += "<div class=rpt-actions>";
+    if (st === "pending") {
+      h += "<button class='btn2 g' onclick='avApprove(" + u.user_id + ")'>通过</button>";
+      h += "<button class='btn2 k' onclick='avReject(" + u.user_id + ")'>驳回</button>";
+    } else if (st === "approved") {
+      h += "<button class='btn2 k' onclick='avReject(" + u.user_id + ")'>改为驳回</button>";
+    } else {
+      h += "<button class='btn2 g' onclick='avApprove(" + u.user_id + ")'>改为通过</button>";
+    }
+    h += "</div>";
+    h += "</div>";
+    return h;
   }).join("");
 }
-async function hR(id,v){
-  if(v==="violation"&&!confirm("确认判定【有违规】？被举报内容将被删除，不可恢复！"))return;
-  try{await api("/api/admin/reports/"+id+"/handle",{method:"POST",body:{verdict:v}});tt(v==="violation"?"已判定有违规并删除":"已忽略");loadReports();}catch(e){tt(e.message);}
+async function avApprove(uid) {
+  if (!confirm("确认通过该用户的头像？通过后所有用户可见")) return;
+  try {
+    await api("/api/admin/avatars/" + uid + "/review", { method: "POST", body: { approve: true } });
+    tt("已通过");
+    loadAvAudit();
+  } catch (e) { tt(e.message); }
+}
+async function avReject(uid) {
+  var r = prompt("请输入驳回原因（仅管理员可见）：", "头像包含违规内容");
+  if (r === null) return;
+  try {
+    await api("/api/admin/avatars/" + uid + "/review", { method: "POST", body: { approve: false, reason: r || "不符合规范" } });
+    tt("已驳回");
+    loadAvAudit();
+  } catch (e) { tt(e.message); }
+}
+
+/* ================== 背景图审核 ================== */
+if (typeof _bgSt === "undefined") var _bgSt = "pending";
+
+R.bgaudit = async function () {
+  var h = "<div class=card>";
+  h += "<div class=row>";
+  h += "<select id=bgs onchange='_bgSt=this.value;R.bgaudit()'>";
+  h += "<option value='pending'>待审核</option>";
+  h += "<option value='approved'>已通过</option>";
+  h += "<option value='rejected'>已驳回</option>";
+  h += "<option value='all'>全部</option>";
+  h += "</select>";
+  h += "<button class='btn2 g' onclick='R.bgaudit()'>刷新</button>";
+  h += "<span class=rpt-meta style='margin-left:auto'>整页背景图需审核通过后才会展示</span>";
+  h += "</div>";
+  h += "<div id=bglist><div class=empty>加载中...</div></div>";
+  h += "</div>";
+  $("content").innerHTML = h;
+  if ($("bgs")) $("bgs").value = _bgSt;
+  await loadBgAudit();
+};
+
+async function loadBgAudit() {
+  var list;
+  try {
+    var d = await api("/api/vip/bg/list?status=" + encodeURIComponent(_bgSt));
+    list = (d && d.items) ? d.items : [];
+  } catch (e) {
+    var el0 = $("bglist");
+    if (el0) el0.innerHTML = "<div class=empty>加载失败：" + esc(e.message) + "</div>";
+    return;
+  }
+  var el = $("bglist");
+  if (!el) return;
+  if (!list.length) {
+    el.innerHTML = "<div class=empty>暂无背景图记录</div>";
+    return;
+  }
+  el.innerHTML = list.map(function (u) {
+    var st = u.page_bg_status || "none";
+    var stTag = st === "pending" ? "<span class='tag y'>待审核</span>"
+      : st === "approved" ? "<span class='tag g'>已通过</span>"
+        : st === "rejected" ? "<span class='tag k'>已驳回</span>"
+          : "<span class='tag'>未提交</span>";
+    var h = "<div class=rpt-card>";
+    h += "<div class=rpt-head>";
+    h += "<img src='" + esc(u.avatar || "") + "' class=bg-ava onerror=\"this.style.visibility='hidden'\">";
+    h += "<div style='display:flex;flex-direction:column;gap:2px'>";
+    h += "<b style='font-size:14px'>" + esc(u.nickname || u.username || "") + "</b>";
+    h += "<span class=rpt-meta>UID " + u.uid + " · @" + esc(u.username || "") + "</span>";
+    h += "</div>";
+    h += "<span style='margin-left:auto'>" + stTag + "</span>";
+    h += "</div>";
+    if (u.page_bg) {
+      h += "<div class=bg-prev>";
+      h += "<img src='" + esc(u.page_bg) + "' class=bg-img onclick=\"window.open('" + esc(u.page_bg) + "','_blank')\">";
+      h += "</div>";
+    }
+    if (st === "rejected" && u.page_bg_reason) {
+      h += "<div class=rpt-detail>驳回原因：" + esc(u.page_bg_reason) + "</div>";
+    }
+    h += "<div class=rpt-actions>";
+    if (st === "pending") {
+      h += "<button class='btn2 g' onclick='bgApprove(" + u.uid + ")'>通过</button>";
+      h += "<button class='btn2 k' onclick='bgReject(" + u.uid + ")'>驳回</button>";
+    } else if (st === "approved") {
+      h += "<button class='btn2 k' onclick='bgReject(" + u.uid + ")'>改为驳回</button>";
+    } else if (st === "rejected") {
+      h += "<button class='btn2 g' onclick='bgApprove(" + u.uid + ")'>改为通过</button>";
+    }
+    h += "</div>";
+    h += "</div>";
+    return h;
+  }).join("");
+}
+
+async function bgApprove(uid) {
+  if (!confirm("确认通过该用户的背景图？")) return;
+  try {
+    await api("/api/vip/bg/" + uid + "/approve", { method: "POST" });
+    tt("已通过");
+    loadBgAudit();
+  } catch (e) { tt(e.message); }
+}
+
+async function bgReject(uid) {
+  var r = prompt("请输入驳回原因（会展示给用户）：", "图片包含违规内容");
+  if (r === null) return;
+  try {
+    await api("/api/vip/bg/" + uid + "/reject", { method: "POST", body: { reason: r || "不符合规范" } });
+    tt("已驳回");
+    loadBgAudit();
+  } catch (e) { tt(e.message); }
+}
+
+/* 背景图审核样式 */
+(function () {
+  if (document.getElementById("bgstyle")) return;
+  var st = document.createElement("style");
+  st.id = "bgstyle";
+  st.textContent =
+    ".bg-ava{width:38px;height:38px;border-radius:50%;object-fit:cover;background:#eee}" +
+    ".bg-prev{padding:0 14px 8px}" +
+    ".bg-img{width:100%;max-width:520px;max-height:280px;object-fit:cover;" +
+    "border-radius:10px;cursor:zoom-in;display:block;border:1px solid #eee}";
+  document.head.appendChild(st);
+})();
+
+R.reports = async function () {
+  var h = "<div class=rpt-filter class=card>";
+  h += "<div class=row>";
+  h += "<select id=rst onchange='_rst=this.value;R.reports()'>";
+  h += "<option value='pending'>待处理</option><option value='handled'>已处理</option>";
+  h += "<option value='dismissed'>已忽略</option><option value=''>全部状态</option>";
+  h += "</select>";
+  h += "<select id=rtt onchange='_rtt=this.value;R.reports()'>";
+  h += "<option value=''>全部类型</option>";
+  h += "<option value='app'>应用</option>";
+  h += "<option value='resource'>资源</option>";
+  h += "<option value='user'>个人主页</option>";
+  h += "<option value='moment'>帖子</option>";
+  h += "<option value='comment'>评论</option>";
+  h += "</select>";
+  h += "<button class='btn2 g' onclick='R.reports()'>刷新</button>";
+  h += "</div>";
+  h += "<div id=rlist><div class=empty>加载中...</div></div>";
+  h += "</div>";
+  $("content").innerHTML = h;
+  if ($("rst")) $("rst").value = _rst;
+  if ($("rtt")) $("rtt").value = _rtt;
+  await loadReports();
+};
+
+async function loadReports() {
+  var url = "/api/admin/reports?st=" + encodeURIComponent(_rst);
+  if (_rtt) url += "&tt=" + encodeURIComponent(_rtt);
+  var list;
+  try {
+    list = await api(url);
+  } catch (e) {
+    $("rlist").innerHTML = "<div class=empty>加载失败：" + esc(e.message) + "</div>";
+    return;
+  }
+  if (!list || !list.length) {
+    $("rlist").innerHTML = "<div class=empty>没有举报</div>";
+    return;
+  }
+  $("rlist").innerHTML = list.map(function (r) {
+    var tt = r.target_type || "";
+    var h = "<div class=rpt-card>";
+    // 头部：类型 + ID + 时间 + 状态
+    h += "<div class=rpt-head>";
+    h += rTypeBadge(tt);
+    h += "<span class=rpt-meta>#" + r.id + " · 目标 ID " + r.target_id + "</span>";
+    h += "<span class=rpt-meta>" + fmtTime(r.created_at) + "</span>";
+    h += statusTag(r.status);
+    h += "</div>";
+    // 被举报对象详情
+    h += renderTarget(r.target_info, tt);
+    // 举报原因
+    h += "<div class=rpt-reason><span class=rpt-rlabel>举报原因</span>" + esc(r.reason || "(未填写)") + "</div>";
+    if (r.detail) {
+      h += "<div class=rpt-detail>补充说明：" + esc(r.detail) + "</div>";
+    }
+    // 举报人
+    if (r.reporter_name) {
+      h += "<div class=rpt-reporter>举报人：" + esc(r.reporter_name) + "（UID " + r.reporter_id + "）</div>";
+    } else if (r.reporter_id) {
+      h += "<div class=rpt-reporter>举报人 UID " + r.reporter_id + "</div>";
+    }
+    // 操作
+    if (r.status === "pending") {
+      h += "<div class=rpt-actions>";
+      h += "<button class='btn2 g' onclick='hR(" + r.id + ",\"clean\")'>无违规</button>";
+      var label = (tt === "user" || tt === "profile") ? "有违规并清除背景/标签" : "有违规并删除";
+      h += "<button class='btn2 k' onclick='hR(" + r.id + ",\"violation\")'>" + label + "</button>";
+      h += "</div>";
+    }
+    h += "</div>";
+    return h;
+  }).join("");
+}
+
+async function hR(id, v) {
+  if (v === "violation" && !confirm("确认判定【有违规】？\n应用/资源/帖子/评论将被删除，个人主页将被清除背景图和个性标签。不可恢复！")) return;
+  try {
+    await api("/api/admin/reports/" + id + "/handle", { method: "POST", body: { verdict: v } });
+    tt(v === "violation" ? "已判定有违规并处理" : "已忽略");
+    loadReports();
+  } catch (e) { tt(e.message); }
 }
 </script><script>
 /* ===== 公告管理 ===== */
@@ -913,6 +1322,7 @@ async function delNotice(id){
 }
 
 /* ===== 更新管理 ===== */
+/* ===== 更新管理（基础版本配置） ===== */
 R.update=async function(){
   $("content").innerHTML="<div class=empty>加载中...</div>";
   var d=await api("/api/app/version/admin");
@@ -920,12 +1330,16 @@ R.update=async function(){
   h+="<div class=g2><div class=fld><label>最新版本号</label><input id=uv_latest value=\""+esc(d.latest_version||"")+"\"></div>";
   h+="<div class=fld><label>最低支持版本</label><input id=uv_min value=\""+esc(d.min_version||"")+"\"></div></div>";
   h+="<div class=fld><label>下载地址</label><input id=uv_url value=\""+esc(d.download_url||"")+"\"></div>";
-  h+="<div class=fld><label>更新说明</label><textarea id=uv_log rows=3 style='width:100%'>"+esc(d.changelog||"")+"</textarea></div>";
+  h+="<div class=fld><label>更新说明（发布页用）</label><textarea id=uv_log rows=3 style='width:100%'>"+esc(d.changelog||"")+"</textarea></div>";
   h+="<div class=fld><label>提示文案</label><input id=uv_notice value=\""+esc(d.notice||"")+"\"></div>";
-  h+="<div class=fld><label><input type=checkbox id=uv_force "+(String(d.force)==="true"?"checked":"")+" style='width:auto'> 强制更新</label></div>";
+  h+="<div class=fld><label><input type=checkbox id=uv_force "+(String(d.force)==="true"?"checked":"")+" style='width:auto'> 强制更新（旧版拦截，必须更新才能用）</label></div>";
   h+="<button class=btn2 onclick='saveUpdate()'>保存配置</button></div>";
+  h+="<div class=card style='margin-top:16px'><div class=sec-title style='margin-top:0'>📱 App 弹窗管理</div>";
+  h+="<div style='font-size:13px;color:#7b8190;line-height:1.7;margin-bottom:14px'>可以创建多个弹窗。用户打开 App 时，会弹出<b>优先级最高且当前生效</b>的那一条。可随时启用/停用/删除。</div>";
+  h+="<button class=btn2 onclick='go(\"popups\")'>前往弹窗管理 →</button></div>";
   $("content").innerHTML=h;
 };
+
 async function saveUpdate(){
   var body={
     latest_version:$("uv_latest").value.trim(),
@@ -936,6 +1350,207 @@ async function saveUpdate(){
     force:$("uv_force").checked?"true":"false"
   };
   try{await api("/api/app/version/admin",{method:"POST",body:body});tt("已保存");}catch(e){tt(e.message);}
+}
+
+/* ===== 弹窗列表 ===== */
+var PP_ACT_LABEL={close:"关闭弹窗",update:"跳转浏览器",exit:"退出应用"};
+
+R.popups=async function(){
+  $("content").innerHTML="<div class=empty>加载中...</div>";
+  var d=await api("/api/popup/list");
+  var items=d.items||[];
+  var h="<div class=card><div style='display:flex;align-items:center;gap:12px;margin-bottom:14px'>";
+  h+="<div class=sec-title style='margin:0;flex:1'>📱 App 弹窗（共 "+items.length+" 条）</div>";
+  h+="<button class=btn2 onclick='ppNew()'>+ 新建弹窗</button></div>";
+
+  if(!items.length){
+    h+="<div class=empty>还没有弹窗，点上方「新建弹窗」创建第一条</div>";
+  }else{
+    h+="<div style='display:flex;flex-direction:column;gap:10px'>";
+    items.forEach(function(p){
+      var on=p.enabled;
+      var badge=on?"<span style='background:#e8f7ef;color:#1BA55C;padding:2px 9px;border-radius:50px;font-size:11.5px;font-weight:600'>启用中</span>"
+                   :"<span style='background:#f2f3f5;color:#8a90a0;padding:2px 9px;border-radius:50px;font-size:11.5px'>已停用</span>";
+      var b1=(PP_ACT_LABEL[p.btn1_action]||p.btn1_action);
+      var b2=p.btn2_text?(PP_ACT_LABEL[p.btn2_action]||p.btn2_action):"";
+      h+="<div style='border:1px solid #e8eaef;border-radius:12px;padding:14px;background:"+(on?"#fff":"#fafbfc")+"'>";
+      h+="<div style='display:flex;align-items:center;gap:9px;margin-bottom:8px;flex-wrap:wrap'>";
+      h+="<span style='font-size:11px;color:#9aa0ad;font-weight:600'>#"+p.id+"</span>";
+      h+=badge;
+      h+="<span style='font-size:11px;color:#9aa0ad'>优先级 "+p.priority+"</span>";
+      if(p.once)h+="<span style='background:#fff3e0;color:#e08c00;padding:2px 8px;border-radius:50px;font-size:11px'>只弹一次</span>";
+      h+="<span style='flex:1'></span>";
+      h+="<button class=btn2 g style='padding:5px 11px;font-size:12.5px' onclick='ppToggle("+p.id+")'>"+(on?"停用":"启用")+"</button>";
+      h+="<button class=btn2 g style='padding:5px 11px;font-size:12.5px' onclick='ppEdit("+p.id+")'>编辑</button>";
+      h+="<button class=btn2 g style='padding:5px 11px;font-size:12.5px;color:#E5484D' onclick='ppDel("+p.id+")'>删除</button>";
+      h+="</div>";
+      h+="<div style='font-size:15px;font-weight:700;color:#1a1c22;margin-bottom:5px'>"+esc(p.title||"（无标题）")+"</div>";
+      h+="<div style='font-size:13px;color:#5c6270;line-height:1.65;white-space:pre-wrap;max-height:66px;overflow:hidden'>"+esc((p.content||"").slice(0,150))+"</div>";
+      h+="<div style='margin-top:10px;font-size:12px;color:#8a90a0'>主按钮「"+esc(p.btn1_text||"确定")+"」→ "+esc(b1);
+      if(b2)h+="　次按钮「"+esc(p.btn2_text)+"」→ "+esc(b2);
+      h+="</div></div>";
+    });
+    h+="</div>";
+  }
+  h+="</div>";
+  $("content").innerHTML=h;
+};
+
+async function ppToggle(id){
+  try{await api("/api/popup/"+id+"/toggle",{method:"POST",body:{}});tt("已切换");R.popups();}catch(e){tt(e.message);}
+}
+
+async function ppDel(id){
+  if(!confirm("确定删除这条弹窗？删除后无法恢复。"))return;
+  try{await api("/api/popup/"+id,{method:"DELETE"});tt("已删除");R.popups();}catch(e){tt(e.message);}
+}
+
+function ppEdit(id){go("popups");setTimeout(function(){ppForm(id);},60);}
+function ppNew(){go("popups");setTimeout(function(){ppForm(0);},60);}
+
+/* ===== 弹窗表单 ===== */
+async function ppForm(id){
+  $("content").innerHTML="<div class=empty>加载中...</div>";
+  var p={enabled:true,title:"",content:"",image:"",btn1_text:"立即更新",btn1_action:"update",btn1_url:"https://example.com/",
+         btn2_text:"",btn2_action:"close",btn2_url:"",force_exit:false,priority:0,target:"all",once:false,start_at:"",end_at:""};
+  if(id){ try{p=await api("/api/popup/"+id);}catch(e){tt(e.message);return;} }
+
+  var h="<div class=card><div class=sec-title style='margin-top:0'>"+(id?"编辑弹窗 #"+id:"新建弹窗")+"</div>";
+
+  h+="<div class=fld style='background:#f8f9fc;padding:12px;border-radius:10px;margin-bottom:14px'>";
+  h+="<label style='display:flex;align-items:center;gap:8px;cursor:pointer'>";
+  h+="<input type=checkbox id=pf_on "+(p.enabled?"checked":"")+" style='width:auto;margin:0'> ";
+  h+="<span style='font-size:14.5px;font-weight:600'>启用此弹窗</span></label>";
+  h+="<div style='font-size:12px;color:#8a90a0;margin-top:6px;line-height:1.6'>只有当弹窗启用、在生效时间内，且优先级最高时才会被用户看到。</div></div>";
+
+  h+="<div class=fld><label>标题</label><input id=pf_title value=\""+esc(p.title||"")+"\" placeholder='如：发现新版本 / 重要公告'></div>";
+  h+="<div class=fld><label>正文内容</label><textarea id=pf_content rows=5 style='width:100%' placeholder='支持换行，用户会看到这段文字'>"+esc(p.content||"")+"</textarea></div>";
+  h+="<div class=fld><label>配图（可选，填 URL）</label><input id=pf_image value=\""+esc(p.image||"")+"\" placeholder='/uploads/popup/xxx.png'></div>";
+
+  h+="<div class=g2><div class=fld><label>优先级（数字大的先弹）</label><input id=pf_pri type=number value=\""+(p.priority||0)+"\"></div>";
+  h+="<div class=fld><label>生效对象</label><select id=pf_target style='width:100%;padding:9px;border-radius:8px;border:1px solid #dfe3ea'>";
+  h+="<option value='all'"+((p.target||"all")==="all"?" selected":"")+">全部用户</option>";
+  h+="<option value='android'"+(p.target==="android"?" selected":"")+">仅安卓</option>";
+  h+="<option value='ios'"+(p.target==="ios"?" selected":"")+">仅 iOS</option>";
+  h+="</select></div></div>";
+
+  h+="<div class=g2><div class=fld><label>生效开始（留空=立即）</label><input id=pf_start type='datetime-local' value=\""+esc((p.start_at||"").slice(0,16))+"\"></div>";
+  h+="<div class=fld><label>生效结束（留空=永久）</label><input id=pf_end type='datetime-local' value=\""+esc((p.end_at||"").slice(0,16))+"\"></div></div>";
+
+  h+="<div class=fld><label><input type=checkbox id=pf_once "+(p.once?"checked":"")+" style='width:auto'> 每个用户只弹一次（弹过就不再弹）</label></div>";
+
+  h+="<div style='border-top:1px dashed #e5e8ef;margin:16px 0 14px'></div>";
+  h+="<div style='font-size:13.5px;font-weight:700;color:#23262d;margin-bottom:10px'>主按钮</div>";
+  h+="<div class=g2><div class=fld><label>按钮文字</label><input id=pf_b1t value=\""+esc(p.btn1_text||"")+"\" placeholder='如：立即更新'></div>";
+  h+="<div class=fld><label>点击后做什么</label><select id=pf_b1a style='width:100%;padding:9px;border-radius:8px;border:1px solid #dfe3ea'>";
+  h+="<option value='close'"+((p.btn1_action||"close")==="close"?" selected":"")+">关闭弹窗</option>";
+  h+="<option value='update'"+(p.btn1_action==="update"?" selected":"")+">跳转浏览器</option>";
+  h+="<option value='exit'"+(p.btn1_action==="exit"?" selected":"")+">退出应用</option>";
+  h+="</select></div></div>";
+  h+="<div class=fld><label>跳转地址（仅「跳转浏览器」时使用）</label><input id=pf_b1u value=\""+esc(p.btn1_url||"")+"\" placeholder='https://example.com/'></div>";
+
+  h+="<div style='border-top:1px dashed #e5e8ef;margin:16px 0 14px'></div>";
+  h+="<div style='font-size:13.5px;font-weight:700;color:#23262d;margin-bottom:10px'>次按钮（文字留空 = 不显示）</div>";
+  h+="<div class=g2><div class=fld><label>按钮文字</label><input id=pf_b2t value=\""+esc(p.btn2_text||"")+"\" placeholder='留空则不显示次按钮'></div>";
+  h+="<div class=fld><label>点击后做什么</label><select id=pf_b2a style='width:100%;padding:9px;border-radius:8px;border:1px solid #dfe3ea'>";
+  h+="<option value='close'"+((p.btn2_action||"close")==="close"?" selected":"")+">关闭弹窗</option>";
+  h+="<option value='update'"+(p.btn2_action==="update"?" selected":"")+">跳转浏览器</option>";
+  h+="<option value='exit'"+(p.btn2_action==="exit"?" selected":"")+">退出应用</option>";
+  h+="</select></div></div>";
+  h+="<div class=fld><label>跳转地址</label><input id=pf_b2u value=\""+esc(p.btn2_url||"")+"\" placeholder='仅「跳转浏览器」时使用'></div>";
+
+  h+="<div class=fld style='margin-top:8px'><label><input type=checkbox id=pf_fe "+(p.force_exit?"checked":"")+" style='width:auto'> 点空白区域 / 返回键也退出应用</label></div>";
+
+  /* 预览 */
+  h+="<div style='margin-top:18px;padding:16px;background:#eef1f6;border-radius:12px'>";
+  h+="<div style='font-size:12px;color:#7b8190;margin-bottom:10px;text-align:center'>预览效果</div>";
+  h+="<div style='background:#fff;border-radius:16px;overflow:hidden;max-width:300px;margin:0 auto;box-shadow:0 6px 20px rgba(0,0,0,.12)'>";
+  h+="<div id=pv_img style='display:none'><img id=pv_imgel src='' style='width:100%;display:block'></div>";
+  h+="<div id=pv_title style='padding:20px 18px 8px;text-align:center;font-weight:700;font-size:16px;color:#1a1c22'></div>";
+  h+="<div id=pv_content style='padding:0 18px 18px;font-size:12.5px;color:#5c6270;line-height:1.7;max-height:140px;overflow:auto;white-space:pre-wrap'></div>";
+  h+="<div style='height:1px;background:#e5e5ea'></div>";
+  h+="<div style='display:flex'>";
+  h+="<div id=pv_b2 style='flex:1;text-align:center;padding:14px;font-size:14px;color:#E5484D'></div>";
+  h+="<div id=pv_div style='width:1px;background:#e5e5ea'></div>";
+  h+="<div id=pv_b1 style='flex:1;text-align:center;padding:14px;font-size:14px;color:#6C4CF1;font-weight:600'></div>";
+  h+="</div></div></div>";
+
+  h+="<div style='margin-top:16px;display:flex;gap:10px'>";
+  h+="<button class=btn2 onclick='ppSave("+id+")' style='flex:1'>"+(id?"保存修改":"创建弹窗")+"</button>";
+  h+="<button class=btn2 g onclick='ppTest()' style='flex:1'>测试弹窗</button>";
+  h+="<button class=btn2 g onclick='R.popups()' style='flex:1'>取消</button>";
+  h+="</div></div>";
+
+  $("content").innerHTML=h;
+
+  var sync=function(){
+    var t=$("pf_title").value||"（无标题）";
+    var c=$("pf_content").value||"";
+    var b1=$("pf_b1t").value||"";
+    var b2=$("pf_b2t").value||"";
+    var img=$("pf_image").value||"";
+    $("pv_title").textContent=t;
+    $("pv_content").textContent=c;
+    $("pv_b1").textContent=b1;
+    $("pv_b1").style.display=b1?"block":"none";
+    $("pv_b2").textContent=b2;
+    $("pv_b2").style.display=b2?"block":"none";
+    $("pv_div").style.display=b2?"block":"none";
+    if(img){$("pv_img").style.display="block";$("pv_imgel").src=img;}else{$("pv_img").style.display="none";}
+  };
+  ["pf_title","pf_content","pf_b1t","pf_b2t","pf_image"].forEach(function(id){
+    var el=$(id); if(el) el.addEventListener("input",sync);
+  });
+  sync();
+}
+
+async function ppSave(id){
+  var body={
+    enabled:$("pf_on").checked,
+    title:$("pf_title").value.trim(),
+    content:$("pf_content").value,
+    image:$("pf_image").value.trim(),
+    btn1_text:$("pf_b1t").value.trim(),
+    btn1_action:$("pf_b1a").value,
+    btn1_url:$("pf_b1u").value.trim(),
+    btn2_text:$("pf_b2t").value.trim(),
+    btn2_action:$("pf_b2a").value,
+    btn2_url:$("pf_b2u").value.trim(),
+    force_exit:$("pf_fe").checked,
+    priority:parseInt($("pf_pri").value||"0",10),
+    target:$("pf_target").value,
+    once:$("pf_once").checked,
+    start_at:$("pf_start").value||null,
+    end_at:$("pf_end").value||null
+  };
+  try{
+    if(id){await api("/api/popup/"+id,{method:"PUT",body:body});tt("已保存修改");}
+    else{await api("/api/popup",{method:"POST",body:body});tt("弹窗已创建");}
+    R.popups();
+  }catch(e){tt(e.message);}
+}
+
+function ppTest(){
+  var t=$("pf_title").value||"（无标题）";
+  var c=$("pf_content").value||"";
+  var b1=$("pf_b1t").value||"";
+  var b2=$("pf_b2t").value||"";
+  var img=$("pf_image").value||"";
+  var m=document.createElement("div");
+  m.style.cssText="position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center;padding:30px";
+  var box=document.createElement("div");
+  box.style.cssText="background:#fff;border-radius:16px;max-width:320px;width:100%;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.25)";
+  var html="";
+  if(img)html+="<img src='"+esc(img)+"' style='width:100%;display:block'>";
+  html+="<div style='padding:22px 20px 10px;text-align:center;font-weight:700;font-size:17px;color:#1a1c22'>"+esc(t)+"</div>";
+  html+="<div style='padding:0 20px 20px;font-size:13px;color:#5c6270;line-height:1.75;max-height:260px;overflow:auto;white-space:pre-wrap'>"+esc(c)+"</div>";
+  html+="<div style='height:1px;background:#e5e5ea'></div><div style='display:flex'>";
+  if(b2)html+="<div style='flex:1;text-align:center;padding:14px;font-size:15px;color:#E5484D'>"+esc(b2)+"</div><div style='width:1px;background:#e5e5ea'></div>";
+  if(b1)html+="<div style='flex:1;text-align:center;padding:14px;font-size:15px;color:#6C4CF1;font-weight:600'>"+esc(b1)+"</div>";
+  box.innerHTML=html;
+  m.appendChild(box);
+  m.onclick=function(){document.body.removeChild(m);};
+  document.body.appendChild(m);
 }
 
 /* ===== 广告管理 ===== */
@@ -957,7 +1572,7 @@ async function loadAds(){
     (a.image?"<img src='"+a.image+"' style='width:60px;height:60px;object-fit:cover;border-radius:8px;border:1px solid #eee'>":"")+
     "<div style='flex:1'><div style='font-weight:600'>"+esc(a.title||"")+"</div><div class=muted>"+esc(a.link||"")+" · 排序 "+a.sort+" · "+(a.active?"<span class='tag appr'>生效</span>":"<span class='tag rej'>停用</span>")+"</div></div>"+
     "<button class='btn2 g' style='padding:5px 11px;font-size:12px' onclick='toggleAd("+a.id+","+(a.active?"false":"true")+")'>"+(a.active?"停用":"启用")+"</button>"+
-    "<button class='btn2 r' style='padding:5px 11px;font-size:12px' onclick='delAd("+a.id+")'>删除</button></div></div>";
+    "<button class='btn2 r' style='padding:5px 11px;font-size:12px' onclick='delAd("+a.id+",this)'>删除</button></div></div>";
   }).join("");
 }
 async function addAd(){
@@ -968,9 +1583,44 @@ async function addAd(){
 async function toggleAd(id,active){
   try{await api("/api/admin/ads/"+id,{method:"PUT",body:{active:active}});tt("已更新");loadAds();}catch(e){tt(e.message);}
 }
-async function delAd(id){
-  if(!confirm("确认删除该广告？"))return;
-  try{await api("/api/admin/ads/"+id,{method:"DELETE"});tt("已删除");loadAds();}catch(e){tt(e.message);}
+/* AD_DEL_FIX: 不用原生 confirm（会被浏览器「阻止更多对话框」拦掉，导致点了没反应），
+   改用页面内自定义确认弹层 */
+function qfConfirm(msg, onYes){
+  var old = document.getElementById("__qfc");
+  if(old) old.remove();
+  var m = document.createElement("div");
+  m.id = "__qfc";
+  m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center;padding:24px";
+  var box = document.createElement("div");
+  box.style.cssText = "background:#fff;border-radius:16px;padding:22px 20px 16px;max-width:320px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.2)";
+  box.innerHTML = "<div style='font-size:15px;color:#1f2430;line-height:1.6;margin-bottom:18px;white-space:pre-wrap'>"+ esc(msg) +"</div>"
+    + "<div style='display:flex;gap:10px;justify-content:flex-end'>"
+    + "<button id='__qfc_no' style='flex:1;height:38px;border:0;border-radius:10px;background:#f0f2f5;color:#666;font-size:14px'>取消</button>"
+    + "<button id='__qfc_yes' style='flex:1;height:38px;border:0;border-radius:10px;background:#ff5b5b;color:#fff;font-size:14px;font-weight:600'>确定删除</button>"
+    + "</div>";
+  m.appendChild(box);
+  document.body.appendChild(m);
+  document.getElementById("__qfc_no").onclick = function(){ m.remove(); };
+  document.getElementById("__qfc_yes").onclick = function(){ m.remove(); onYes(); };
+  m.onclick = function(e){ if(e.target === m) m.remove(); };
+}
+
+/* AD_DEL_FIX: 点删除直接执行，不经过 confirm()
+   证据：服务日志显示点击后没有任何 DELETE 请求发出，请求卡在 confirm 那一行 */
+async function delAd(id, el){
+  var btn = (el && el.tagName) ? el : null;
+  var oldTxt = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "删除中…"; }
+  try{
+    await api("/api/admin/ads/" + id, { method:"DELETE" });
+    tt("已删除 #" + id);
+    await loadAds();
+  }catch(e){
+    var msg = (e && (e.message||e.msg)) ? (e.message||e.msg) : String(e);
+    tt("删除失败：" + msg);
+    console.error("[delAd]", id, e);
+    if(btn){ btn.disabled = false; btn.textContent = oldTxt; }
+  }
 }
 
 
@@ -1175,32 +1825,66 @@ async function doCSearch(){
 }
 
 /* ---------- 💬 评论管理 ---------- */
-var _ckw="";
+var _ckw="", _cst="all";
 R.comments=async function(){
   var h="<div class=card><div class=row>";
   h+="<input id=ckw placeholder='搜索评论内容' style='flex:1;min-width:180px' value=\""+esc(_ckw)+"\">";
   h+="<button class=btn2 onclick='doCS()'>搜索</button>";
-  h+="<button class='btn2 g' onclick='_ckw=\"\";R.comments()'>重置</button>";
-  h+="</div><div id=clist><div class=empty>加载中...</div></div></div>";
-  $("content").innerHTML=h;await loadComments();
+  h+="<button class='btn2 g' onclick='_ckw=\"\";_cst=\"all\";R.comments()'>重置</button>";
+  h+="</div><div class=row style='margin-top:10px;gap:8px;flex-wrap:wrap'>";
+  var tabs=[["all","全部"],["pending","⏳ 待审核"],["approved","✅ 已通过"],["rejected","❌ 已驳回"]];
+  tabs.forEach(function(t){
+    var on = (_cst===t[0]);
+    h+="<button class='btn2"+(on?"":" g")+"' style='padding:6px 14px;font-size:13px' onclick='setCST(\""+t[0]+"\")'>"+t[1]+"</button>";
+  });
+  h+="<span id=cpending class=muted style='font-size:12.5px;align-self:center'></span>";
+  h+="</div><div id=clist style='margin-top:12px'><div class=empty>加载中...</div></div></div>";
+  $("content").innerHTML=h; await loadComments();
 };
+function setCST(v){ _cst=v; loadComments(); }
 async function loadComments(){
-  var p="/api/admin/comments?limit=200";
+  var p="/api/admin/comments?limit=200&st="+encodeURIComponent(_cst);
   if(_ckw)p+="&keyword="+encodeURIComponent(_ckw);
   var list=await api(p).catch(function(){return [];});
+  // 待审数量
+  api("/api/admin/comments?limit=1&st=pending").then(function(r){
+    var n=(r&&r.length)?(r.length):0;
+    var el=$("cpending");
+    if(el)el.innerHTML = n? ("<span class='tag pend'>待审核 "+n+" 条</span>") : "无待审核";
+  }).catch(function(){});
   if(!list.length){$("clist").innerHTML="<div class=empty>没有评论</div>";return;}
   $("clist").innerHTML=list.map(function(c){
-    return "<div class=item><div class=m>#"+c.id+" · 帖子"+c.moment_id+" · "+esc(c.username)+"(用户"+c.user_id+") · "+fmtTime(c.created_at)+(c.parent_id?" · 回复#"+c.parent_id:"")+"</div>"+
-      "<div style='margin:4px 0'>"+esc(c.content)+"</div>"+
-      "<div><button class='btn2 r' style='padding:5px 12px;font-size:13px' onclick='delComment("+c.id+")'>删除</button></div></div>";
+    var st=c.status||"approved";
+    var tag = st==="pending" ? "<span class='tag pend'>待审核</span>"
+            : st==="rejected" ? "<span class='tag rej'>已驳回</span>"
+            : "<span class='tag appr'>已通过</span>";
+    var btns="";
+    if(st==="pending"){
+      btns+="<button class='btn2 g' style='padding:5px 12px;font-size:13px' onclick='apComment("+c.id+")'>通过</button> ";
+      btns+="<button class='btn2 r' style='padding:5px 12px;font-size:13px' onclick='rjComment("+c.id+")'>驳回</button> ";
+    }else if(st==="rejected"){
+      btns+="<button class='btn2 g' style='padding:5px 12px;font-size:13px' onclick='apComment("+c.id+")'>改为通过</button> ";
+    }else{
+      btns+="<button class='btn2 r' style='padding:5px 12px;font-size:13px' onclick='rjComment("+c.id+")'>下线</button> ";
+    }
+    btns+="<button class='btn2 r' style='padding:5px 12px;font-size:13px' onclick='delComment("+c.id+")'>删除</button>";
+    return "<div class=item><div class=m>#"+c.id+" · 帖子"+c.moment_id+" · "+esc(c.username)+"(用户"+c.user_id+") · "+fmtTime(c.created_at)+(c.parent_id?" · 回复#"+c.parent_id:"")+" "+tag+"</div>"+
+      "<div style='margin:6px 0'>"+esc(c.content)+"</div>"+
+      "<div style='display:flex;gap:6px;flex-wrap:wrap'>"+btns+"</div></div>";
   }).join("");
 }
 function doCS(){_ckw=$("ckw").value.trim();loadComments();}
+async function apComment(id){
+  try{await api("/api/admin/comments/"+id+"/approve",{method:"POST"});tt("已通过");loadComments();}catch(e){tt(e.message);}
+}
+async function rjComment(id){
+  if(!confirm("确认驳回？驳回后只有作者本人能看到这条评论。"))return;
+  try{await api("/api/admin/comments/"+id+"/reject",{method:"POST"});tt("已驳回");loadComments();}catch(e){tt(e.message);}
+}
 async function delComment(id,noReload){
   if(!confirm("确认删除该评论？不可恢复！"))return;
   try{await api("/api/admin/comments/"+id,{method:"DELETE"});tt("已删除");if(!noReload)loadComments();else doCSearch();}catch(e){tt(e.message);}
 }
-
 /* ---------- 🚫 封禁管理 ---------- */
 R.ban=async function(){
   var h="<div class=card><div class=row>";
@@ -1342,5 +2026,191 @@ async function saveApp(id){
 <script src="/static/admin_loginlogs.js"></script>
 <script src="/static/admin_resources.js"></script>
 <script src="/static/admin_splash.js"></script>
+<script>
+/* ===== 勋章管理 ===== */
+var _mtab = "honor";
+var _hst = "pending";
+var MEDAL_NAMES = {
+  nuclear: "能量核", signal: "信号脉冲", node: "链路节点", prism: "全息棱镜", chip: "微芯片",
+  satellite: "轨道卫星", binary: "二进制01", datastream: "数据流", cursor: "光标核心", vortex: "量子涡旋"
+};
+
+R.medals = async function () {
+  var h = "<div class=card><div class=row>";
+  h += "<button class='btn2' onclick='_mtab=\"honor\";R.medals()'>称呼申请</button>";
+  h += "<button class='btn2 g' onclick='_mtab=\"role\";R.medals()'>V 标识分发</button>";
+  h += "<button class='btn2 g' onclick='_mtab=\"grant\";R.medals()'>勋章发放</button>";
+  h += "</div><div id=mlist><div class=empty>加载中...</div></div></div>";
+  $("content").innerHTML = h;
+  if (_mtab === "role") return loadRoleTab();
+  if (_mtab === "grant") return loadGrantTab();
+  await loadHonorList();
+};
+
+function stBadge(s) {
+  if (s === "approved") return "<span class='bt g'>已通过</span>";
+  if (s === "rejected") return "<span class='bt r'>已驳回</span>";
+  return "<span class='bt y'>待审核</span>";
+}
+
+async function loadHonorList() {
+  var box = $("mlist"); if (!box) return;
+  var h = "<div class=row><select id=hst onchange='_hst=this.value;loadHonorList()'>";
+  var os = [["pending", "待审核"], ["approved", "已通过"], ["rejected", "已驳回"], ["", "全部"]];
+  for (var i = 0; i < os.length; i++) h += "<option value='" + os[i][0] + "'>" + os[i][1] + "</option>";
+  h += "</select><button class='btn2 g' onclick='loadHonorList()'>刷新</button></div>";
+  h += "<div id=hlist><div class=empty>加载中...</div></div>";
+  box.innerHTML = h;
+  if ($("hst")) $("hst").value = _hst;
+  try {
+    var r = await fetch("/api/medal/admin/honors?status=" + encodeURIComponent(_hst), { headers: { "Authorization": "Bearer " + TK } });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "加载失败");
+    var arr = d.items || d || [];
+    var hl = $("hlist");
+    if (!arr.length) { hl.innerHTML = "<div class=empty>暂无申请</div>"; return; }
+    var t = "<table class=tb><tr><th>ID</th><th>用户</th><th>UID</th><th>申请称呼</th><th>状态</th><th>时间</th><th>操作</th></tr>";
+    for (var j = 0; j < arr.length; j++) {
+      var a = arr[j];
+      t += "<tr><td>" + a.id + "</td>";
+      t += "<td>" + esc(a.nickname || a.username || "") + "</td>";
+      t += "<td class=sub>" + (a.user_id || a.uid || "") + "</td>";
+      t += "<td><b>" + esc(a.honor || "") + "</b></td>";
+      t += "<td>" + stBadge(a.status) + "</td>";
+      t += "<td class=sub>" + esc(a.created_at || "") + "</td>";
+      t += "<td>";
+      if (a.status === "pending") {
+        t += "<button class='btn2' onclick='reviewHonor(" + a.id + ",1)'>通过</button> ";
+        t += "<button class='btn2 r' onclick='reviewHonor(" + a.id + ",0)'>驳回</button>";
+      } else { t += "-"; }
+      t += "</td></tr>";
+    }
+    t += "</table>";
+    hl.innerHTML = t;
+  } catch (e) {
+    var hl2 = $("hlist"); if (hl2) hl2.innerHTML = "<div class=empty>" + esc(e.message) + "</div>";
+  }
+}
+
+async function reviewHonor(id, ok) {
+  var rs = "";
+  if (!ok) { var p = prompt("驳回理由（可空）：", ""); rs = p === null ? "" : p; }
+  try {
+    var r = await fetch("/api/medal/admin/honors/" + id + "/review", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + TK },
+      body: JSON.stringify({ approve: !!ok, reason: rs })
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "操作失败");
+    alert(ok ? "已通过" : "已驳回");
+    loadHonorList();
+  } catch (e) { alert(e.message); }
+}
+
+function loadRoleTab() {
+  var h = "<div class=card><h3>V 标识分发</h3>";
+  h += "<p class=sub style='margin-bottom:10px'>蓝V = 官方人员，紫V = 技术人员。<b>可同时拥有多个 V 号</b>（互不覆盖），会员的彩色V 自动显示。</p>";
+  h += "<div class=row><input id=ruid placeholder='用户 UID' style='max-width:160px'>";
+  h += "<button class='btn2 g' onclick='queryUserRole()'>查询当前</button></div>";
+  h += "<div style='margin:14px 0;display:flex;gap:22px;flex-wrap:wrap'>";
+  h += "<label style='display:flex;align-items:center;gap:7px;font-size:14px;cursor:pointer'>";
+  h += "<input type=checkbox id=rv_official style='width:18px;height:18px;cursor:pointer'> 蓝V（官方人员）</label>";
+  h += "<label style='display:flex;align-items:center;gap:7px;font-size:14px;cursor:pointer'>";
+  h += "<input type=checkbox id=rv_tech style='width:18px;height:18px;cursor:pointer'> 紫V（技术人员）</label>";
+  h += "</div>";
+  h += "<div class=row>";
+  h += "<button class='btn2' onclick='saveRole()'>保存</button>";
+  h += "<button class='btn2 r' onclick='clearRole()'>清空全部V</button>";
+  h += "</div>";
+  h += "<div id=rmsg class=sub style='margin-top:10px'></div></div>";
+  $("mlist").innerHTML = h;
+}
+
+async function queryUserRole() {
+  var uid = ($("ruid").value || "").trim();
+  if (!uid) { alert("请输入 UID"); return; }
+  try {
+    var r = await fetch("/api/medal/user/" + uid, { headers: { "Authorization": "Bearer " + TK } });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "查询失败");
+    var tag = d.role_tag || "";
+    var parts = tag.split(",");
+    $("rv_official").checked = parts.indexOf("official") >= 0;
+    $("rv_tech").checked = parts.indexOf("tech") >= 0;
+    $("rmsg").innerHTML = "<span style='color:#3b82f6'>当前：" + (tag || "无任何V") +
+      "（" + (d.nickname || d.username || "") + "）</span>";
+  } catch (e) {
+    $("rmsg").innerHTML = "<span style='color:#ef4444'>" + esc(e.message) + "</span>";
+  }
+}
+
+async function saveRole() {
+  var uid = ($("ruid").value || "").trim();
+  if (!uid) { alert("请输入 UID"); return; }
+  var want = [];
+  if ($("rv_official").checked) want.push("official");
+  if ($("rv_tech").checked) want.push("tech");
+  try {
+    var r = await fetch("/api/medal/admin/role/" + uid, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + TK },
+      body: JSON.stringify({ role_tag: want.join(",") })
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "保存失败");
+    var names = [];
+    if (want.indexOf("official") >= 0) names.push("蓝V");
+    if (want.indexOf("tech") >= 0) names.push("紫V");
+    $("rmsg").innerHTML = "<span style='color:#10b981'>已保存：UID " + esc(uid) + " → " +
+      (names.length ? names.join(" + ") : "无任何V") + "</span>";
+  } catch (e) { $("rmsg").innerHTML = "<span style='color:#ef4444'>" + esc(e.message) + "</span>"; }
+}
+
+async function clearRole() {
+  var uid = ($("ruid").value || "").trim();
+  if (!uid) { alert("请输入 UID"); return; }
+  if (!confirm("确认清除该用户的全部 V 标识？")) return;
+  try {
+    var r = await fetch("/api/medal/admin/role/" + uid, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + TK },
+      body: JSON.stringify({ role_tag: "" })
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "清除失败");
+    $("rv_official").checked = false;
+    $("rv_tech").checked = false;
+    $("rmsg").innerHTML = "<span style='color:#10b981'>已清除 UID " + esc(uid) + " 的全部V</span>";
+  } catch (e) { $("rmsg").innerHTML = "<span style='color:#ef4444'>" + esc(e.message) + "</span>"; }
+}
+
+function loadGrantTab() {
+  var h = "<div class=card><h3>勋章发放</h3>";
+  h += "<p class=sub style='margin-bottom:10px'>给指定用户赠送科技勋章（不扣金币）。</p>";
+  h += "<div class=row><input id=guid placeholder='用户 UID' style='max-width:160px'>";
+  h += "<select id=gcode>";
+  for (var k in MEDAL_NAMES) h += "<option value='" + k + "'>" + MEDAL_NAMES[k] + "</option>";
+  h += "</select><button class='btn2' onclick='grantMedal()'>发放</button></div>";
+  h += "<div id=gmsg class=sub style='margin-top:10px'></div></div>";
+  $("mlist").innerHTML = h;
+}
+
+async function grantMedal() {
+  var uid = ($("guid").value || "").trim();
+  var code = $("gcode").value;
+  if (!uid) { alert("请输入 UID"); return; }
+  try {
+    var r = await fetch("/api/medal/admin/grant/" + uid, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + TK },
+      body: JSON.stringify({ code: code })
+    });
+    var d = await r.json();
+    if (!r.ok) throw new Error(d.detail || "发放失败");
+    $("gmsg").innerHTML = "<span style='color:#10b981'>已发放：" + MEDAL_NAMES[code] + " → UID " + esc(uid) + "</span>";
+  } catch (e) { $("gmsg").innerHTML = "<span style='color:#ef4444'>" + esc(e.message) + "</span>"; }
+}
+</script>
 </body>
 </html>

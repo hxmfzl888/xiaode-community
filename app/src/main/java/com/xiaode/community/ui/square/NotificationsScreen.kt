@@ -14,7 +14,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,7 +82,7 @@ fun NotificationsScreen(nav: NavController) {
                             is ApiResult.Err -> snackbar.showSnackbar(r.message)
                         }
                     }
-                }) { Text("确定", color = Color(0xFFF44336)) }
+                }) { Text("确定", color = Color(0xFFEF4444)) }
             },
             dismissButton = { TextButton(onClick = { showClear = false }) { Text("取消") } },
         )
@@ -99,16 +102,43 @@ fun NotificationsScreen(nav: NavController) {
                     }
                 },
                 actions = {
-                    TextButton(onClick = {
-                        scope.launch {
-                            when (val r = safeCall { api.readAll() }) {
-                                is ApiResult.Ok -> { reload(); XiaodeApp.markNotifyDirty() }
-                                is ApiResult.Err -> snackbar.showSnackbar(r.message)
+                    // 一键已读（渐变胶囊）
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.clickable {
+                            scope.launch {
+                                when (val r = safeCall { api.readAll() }) {
+                                    is ApiResult.Ok -> { reload(); XiaodeApp.markNotifyDirty() }
+                                    is ApiResult.Err -> snackbar.showSnackbar(r.message)
+                                }
                             }
+                        },
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Filled.DoneAll, null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "一键已读", fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
-                    }) { Text("全部已读", color = Color.White, fontSize = 13.sp) }
-                    TextButton(onClick = { showClear = true }) {
-                        Text("清空", color = Color.White, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(onClick = { showClear = true }) {
+                        Icon(
+                            Icons.Filled.DeleteOutline, "清空",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -120,15 +150,51 @@ fun NotificationsScreen(nav: NavController) {
         Column(Modifier.padding(pad).fillMaxSize().pageFadeIn().background(MaterialTheme.colorScheme.background)) {
             // 分类栏
             LazyRow(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(NOTIFY_CATS) { c ->
-                    FilterChip(
-                        selected = cat == c.key,
-                        onClick = { cat = c.key },
-                        label = { Text(c.label, fontSize = 12.sp) },
-                    )
+                    val sel = cat == c.key
+                    val cnt = if (c.key == "all") list.count { !it.isRead }
+                    else list.count { it.type in (c.types) && !it.isRead }
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (sel) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surface
+                            )
+                            .clickable { cat = c.key }
+                            .padding(horizontal = 13.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            c.label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (cnt > 0) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                Modifier
+                                    .size(15.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(if (sel) Color.White else Color(0xFFEF4444)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    if (cnt > 99) "99" else "$cnt",
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sel) MaterialTheme.colorScheme.primary else Color.White,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             when {
@@ -219,7 +285,14 @@ private fun NotificationRow(
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (systemType) {
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).background(BrandBlue),
+                        Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(Color(0xFF5B7CFA), Color(0xFF7C4DFF))
+                                )
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -244,22 +317,39 @@ private fun NotificationRow(
                         if (n.isPinned) {
                             Spacer(Modifier.width(6.dp))
                             Text("置顶", fontSize = 10.sp, color = Color.White,
-                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFF44336)).padding(horizontal = 4.dp, vertical = 1.dp))
+                                modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFEF4444)).padding(horizontal = 4.dp, vertical = 1.dp))
                         }
                     }
                     Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(timeAgo(n.createdAt), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        icon, null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 if (!n.isRead) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFFF44336)))
+                    Spacer(Modifier.width(7.dp))
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color(0xFFEF4444))
+                    )
                 }
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(if (n.isPinned) "取消置顶" else "置顶") }, onClick = { menu = false; onPin() })
-            DropdownMenuItem(text = { Text("删除", color = Color(0xFFF44336)) }, onClick = { menu = false; onDelete() })
+            DropdownMenuItem(text = { Text("删除", color = Color(0xFFEF4444)) }, onClick = { menu = false; onDelete() })
         }
     }
 }

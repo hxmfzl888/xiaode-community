@@ -6,8 +6,10 @@ import smtplib
 import ssl
 import random
 from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 from email.header import Header
 from email.utils import formataddr
+from .mail_template import _template, _plain_fallback
 
 # ===== 自动加载项目根目录的 .env（修复环境变量未生效问题）=====
 def _load_env_file():
@@ -41,7 +43,7 @@ SMTP_HOST = os.environ.get("XIAODE_SMTP_HOST", "smtp.qq.com")
 SMTP_PORT = int(os.environ.get("XIAODE_SMTP_PORT", "465"))
 SMTP_USER = os.environ.get("XIAODE_SMTP_USER", "")
 SMTP_PASS = os.environ.get("XIAODE_SMTP_PASS", "")
-SMTP_FROM = os.environ.get("XIAODE_SMTP_FROM", "\u5c0f\u5fb7\u52a9\u624b")
+SMTP_FROM = os.environ.get("XIAODE_SMTP_FROM", "\u5c0f\u5fb7\u793e\u533a")
 
 def is_configured() -> bool:
     return bool(SMTP_USER and SMTP_PASS)
@@ -49,27 +51,17 @@ def is_configured() -> bool:
 def make_code(digits: int = 6) -> str:
     return "".join(str(random.randint(0, 9)) for _ in range(digits))
 
-def _template(code: str, purpose: str) -> str:
-    titles = {"register": "\u6ce8\u518c\u8d26\u53f7", "reset": "\u91cd\u7f6e\u5bc6\u7801",
-              "bind": "\u6362\u7ed1\u90ae\u7bb1", "login": "\u767b\u5f55\u9a8c\u8bc1"}
-    action = titles.get(purpose, "\u8eab\u4efd\u9a8c\u8bc1")
-    return ("<div style=\"font-family:sans-serif;max-width:480px;margin:0 auto;padding:28px;"
-            "background:#f5f6fa;border-radius:14px;\">"
-            "<h2 style=\"color:#3F7FF0;margin:0 0 8px;\">\u5c0f\u5fb7\u52a9\u624b</h2>"
-            "<div style=\"background:#fff;border-radius:12px;padding:24px;\">"
-            "<p style=\"font-size:15px;color:#222;\">\u60a8\u6b63\u5728\u8fdb\u884c <b>" + action + "</b>\uff0c\u9a8c\u8bc1\u7801\u4e3a\uff1a</p>"
-            "<div style=\"font-size:34px;font-weight:bold;letter-spacing:8px;color:#3F7FF0;"
-            "text-align:center;padding:16px 0;\">" + code + "</div>"
-            "<p style=\"font-size:13px;color:#999;\">\u9a8c\u8bc1\u7801 10 \u5206\u949f\u5185\u6709\u6548\uff0c\u8bf7\u52ff\u6cc4\u9732\u7ed9\u4ed6\u4eba\u3002</p>"
-            "</div></div>")
 
 def send_code(to_email: str, code: str, purpose: str = "register") -> bool:
     if not is_configured():
         return False
     titles = {"register": "\u6ce8\u518c\u8d26\u53f7", "reset": "\u91cd\u7f6e\u5bc6\u7801",
               "bind": "\u6362\u7ed1\u90ae\u7bb1", "login": "\u767b\u5f55\u9a8c\u8bc1"}
-    subject = "\u3010\u5c0f\u5fb7\u52a9\u624b\u3011%s\u9a8c\u8bc1\u7801\uff1a%s" % (titles.get(purpose, "\u9a8c\u8bc1"), code)
-    msg = MIMEText(_template(code, purpose), "html", "utf-8")
+    subject = "\u3010\u5c0f\u5fb7\u793e\u533a\u3011%s\u9a8c\u8bc1\u7801\uff1a%s" % (titles.get(purpose, "\u9a8c\u8bc1"), code)
+    # MAIL_TEMPLATE_V2: HTML + 纯文本双格式（部分邮箱客户端只显示纯文本）
+    msg = MIMEMultipart("alternative")
+    msg.attach(MIMEText(_plain_fallback(code, purpose), "plain", "utf-8"))
+    msg.attach(MIMEText(_template(code, purpose), "html", "utf-8"))
     msg["Subject"] = Header(subject, "utf-8")
     msg["From"] = formataddr((str(Header(SMTP_FROM, "utf-8")), SMTP_USER))
     msg["To"] = to_email

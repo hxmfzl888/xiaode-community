@@ -10,6 +10,7 @@ from ..models import User, TaskLog, Follow
 from ..schemas import TaskListOut, TaskItemOut, SignResultOut, UserLevelOut, RankOut, RankItemOut
 from ..deps import get_current_user, get_current_user_optional
 from ..levels import TASKS, level_for_exp, level_effect, exp_for_level, can_send_video
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/tasks", tags=["等级任务"])
 
@@ -49,7 +50,7 @@ def grant_exp(db: Session, u: User, task_key: str, force_exp=None, force_limit=N
 def user_level_out(u: User, db: Session) -> UserLevelOut:
     lv = level_for_exp(u.exp or 0)
     return UserLevelOut(
-        id=u.id, username=u.username, nickname=u.nickname or "", avatar=u.avatar or "",
+        id=u.id, username=u.username, nickname=u.nickname or "", avatar=pub_avatar(u),
         exp=u.exp or 0, level=lv, level_effect=level_effect(lv),
         name_color=getattr(u, "name_color", "") or "",
         text_effect=getattr(u, "text_effect", "") or "",
@@ -84,11 +85,12 @@ def _cents_of(u: User) -> int:
 
 
 def _set_cents(u: User, cents: int):
+    """WALLET_FIX_V2: balance 必须与 balance_cents 精确同步（原来用整除会丢小数）"""
     cents = int(cents)
     if cents < 0:
         cents = 0
     u.balance_cents = cents
-    u.balance = cents // 100
+    u.balance = round(cents / 100.0, 2)
 
 
 def _add_cents(db: Session, u: User, delta_cents: int, kind: str, detail: str = ""):
@@ -175,12 +177,18 @@ def rank(
     start = _range_start(_range)
 
     if _type == "sign":
-        # 签到榜：按 TaskLog 中 task_key='sign' 的记录聚合
-        q = db.query(TaskLog.user_id, func.count(TaskLog.id).label("score")).filter(
-            TaskLog.task_key == "sign")
-        if start is not None:
-            q = q.filter(func.date(TaskLog.created_at) >= start.strftime("%Y-%m-%d"))
-        rows = q.group_by(TaskLog.user_id).order_by(func.count(TaskLog.id).desc()).all()
+        # RANK_SIGN_TIME_V1: 签到榜 —— 今日按「签到时间」排名（谁今天签得早，谁排第一）
+        #   取每个用户今天的「最早一条签到时间」，按时间升序（asc）排列。
+        #   名次 1 = 今天第一个签到的人；每天零点自然重置（只统计今天的记录）。
+        today_str = _today()
+        q = db.query(
+            TaskLog.user_id,
+            func.min(TaskLog.created_at).label("first_at"),
+        ).filter(
+            TaskLog.task_key == "sign",
+            func.date(TaskLog.created_at) == today_str,
+        )
+        rows = q.group_by(TaskLog.user_id).order_by(func.min(TaskLog.created_at).asc()).all()
     elif _type == "rich":
         # 富豪榜：按金币余额排序（单位：分）
         from ..models import BalanceLog
@@ -209,6 +217,11 @@ def rank(
 
     if _type == "rich":
         scores = [(uid, round(float(sc or 0), 2)) for uid, sc in rows if uid]
+    elif _type == "sign":
+        # RANK_SIGN_TIME_V2: 签到榜的 score 列是「今日最早签到时间」，
+        # 不是分数。名次本身已经表达顺序（谁早谁靠前），
+        # 所以 score 统一置 0，避免 int(datetime) 报错，也避免前端显示成数字。
+        scores = [(uid, 0) for uid, _t in rows if uid]
     else:
         scores = [(uid, int(sc or 0)) for uid, sc in rows if uid]
     # 我的分数
@@ -238,7 +251,7 @@ def rank(
         lv = level_for_exp(u.exp or 0)
         items.append(RankItemOut(
             rank=i, user_id=uid, username=u.username, nickname=u.nickname or "",
-            avatar=u.avatar or "", level=lv, level_effect=level_effect(lv),
+            avatar=pub_avatar(u), level=lv, level_effect=level_effect(lv),
             name_color=getattr(u, "name_color", "") or "",
             text_effect=getattr(u, "text_effect", "") or "",
             is_vip=(u.vip_expire is not None and u.vip_expire > now),

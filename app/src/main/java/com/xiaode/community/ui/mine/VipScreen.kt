@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.mine
 
+import com.xiaode.community.ui.common.wpCardBg
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -118,8 +120,8 @@ fun VipScreenV2(nav: NavController) {
 
     val bgPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uriRes ->
         val uri = uriRes ?: return@rememberLauncherForActivityResult
-        if (info?.isVip != true) {
-            scope.launch { snackbar.showSnackbar("会员专属功能，请先开通会员") }
+        if (false) {
+            scope.launch { snackbar.showSnackbar("") }
             return@rememberLauncherForActivityResult
         }
         scope.launch {
@@ -274,7 +276,7 @@ fun VipScreenV2(nav: NavController) {
                 Modifier.fillMaxWidth()
                     .offset(y = contentOffset)
                     .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                    .background(Color.White)
+                    .background(wpCardBg())
                     .padding(horizontal = 16.dp)
                     .alpha(contentAlpha),
             ) {
@@ -371,10 +373,9 @@ fun VipScreenV2(nav: NavController) {
                 // VIP_ICONS: 用 PNG 图标
                 data class Perk(val t: String, val d: String, val icon: Int)
                 val perks = listOf(
-                    Perk("应用直传服务器", "上传安装包", R.drawable.upload),
+                    Perk("更大上传空间", "截图最多 9 张", R.drawable.upload),
                     Perk("多图多视频", "帖子最多 5 图 / 2 视频", R.drawable.addimg),
                     Perk("多设备登录", "最多 3 台同时在线", R.drawable.level),
-                    Perk("专属主页背景", "会员专属背景 / 气泡", R.drawable.setting),
                     Perk("专属会员标识", "尊贵铭牌显示", R.drawable.vip),
                     Perk("更多特权", "随更新解锁更多", R.drawable.announcement),
                 )
@@ -385,7 +386,7 @@ fun VipScreenV2(nav: NavController) {
                                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                     Box(
                                         Modifier.size(36.dp).clip(CircleShape)
-                                            .background(Color.White)
+                                            .background(wpCardBg())
                                             .border(2.dp, VipUser, CircleShape),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -420,8 +421,8 @@ fun VipScreenV2(nav: NavController) {
                     )
                     Button(
                         onClick = {
-                            if (info?.isVip != true) {
-                                scope.launch { snackbar.showSnackbar("会员专属功能，请先开通会员") }
+                            if (false) {
+                                scope.launch { snackbar.showSnackbar("") }
                             } else {
                                 bgPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             }

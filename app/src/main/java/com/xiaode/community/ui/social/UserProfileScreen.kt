@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.social
 
+import com.xiaode.community.ui.common.wpCardBg
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +10,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,11 +22,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import com.xiaode.community.data.ReportIn
 import com.xiaode.community.data.ApiClient
 import com.xiaode.community.data.ApiResult
 import com.xiaode.community.data.AppOut
@@ -44,16 +53,70 @@ import com.xiaode.community.data.Repo
 import com.xiaode.community.data.ResourceOut
 import com.xiaode.community.data.safeCall
 import com.xiaode.community.ui.appstore.AppRow
+import com.xiaode.community.ui.common.MedalRow
 import com.xiaode.community.ui.common.LoadingBox
 import com.xiaode.community.ui.common.XiaodeAvatar
+import com.xiaode.community.ui.common.QfFrameAvatar
 import com.xiaode.community.ui.resource.ResourceCard
 import com.xiaode.community.ui.square.MomentCard
 import com.xiaode.community.ui.theme.BrandBlue
 import com.xiaode.community.ui.common.IconEmptyState
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Android
+import com.xiaode.community.ui.theme.tr
+
+/**
+ * PROFILE_PAGE_V2: 加载更多按钮
+ */
+@Composable
+private fun ProfLoadMore(loading: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = BrandBlue,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("加载中…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            Text(
+                "点击加载更多",
+                fontSize = 12.5.sp,
+                color = BrandBlue,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onClick() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/**
+ * PROFILE_PAGE_V2: 全部加载完毕提示
+ */
+@Composable
+private fun ProfEnd(total: Int) {
+    Box(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "— 已全部加载（共 ${if (total > 0) total else 0} 个）—",
+            fontSize = 11.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+        )
+    }
+}
 
 /**
  * 个人主页 v2：头部资料 + 内容 Tab（帖子 / 资源 / 应用）
@@ -76,7 +139,19 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
     var apps by remember { mutableStateOf<List<AppOut>>(emptyList()) }
     var contentLoading by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
+    // PROFILE_PAGE_V1: 三个列表的分页状态
+    var mHasMore by remember { mutableStateOf(true) }
+    var rHasMore by remember { mutableStateOf(true) }
+    var aHasMore by remember { mutableStateOf(true) }
+    var mTotal by remember { mutableIntStateOf(0) }
+    var rTotal by remember { mutableIntStateOf(0) }
+    var aTotal by remember { mutableIntStateOf(0) }
+    var mLoadingMore by remember { mutableStateOf(false) }
+    var rLoadingMore by remember { mutableStateOf(false) }
+    var aLoadingMore by remember { mutableStateOf(false) }
     var myId by remember { mutableIntStateOf(0) }
+    // USER_QR_V1: 我的二维码弹窗
+    var showQr by remember { mutableStateOf(false) }
 
     // ---- 加载用户资料 ----
     LaunchedEffect(userId, reload) {
@@ -90,14 +165,85 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
     }
 
     // ---- 加载用户内容（三个接口并行）----
+    // PROFILE_PAGE_V1: 分页大小
+    val profPageSize = 20
+    // PROFILE_PAGE_V1: 加载更多（按当前 tab）
+    suspend fun loadMoreProfiles(which: Int) {
+        if (which == 0 && (mLoadingMore || !mHasMore)) return
+        if (which == 1 && (rLoadingMore || !rHasMore)) return
+        if (which == 2 && (aLoadingMore || !aHasMore)) return
+        when (which) {
+            0 -> mLoadingMore = true
+            1 -> rLoadingMore = true
+            2 -> aLoadingMore = true
+        }
+        try {
+            when (which) {
+                0 -> when (val rr = safeCall {
+                    Repo.api.userMoments(userId, limit = profPageSize, offset = moments.size)
+                }) {
+                    is ApiResult.Ok -> {
+                        if (rr.data.items.isEmpty()) mHasMore = false
+                        else moments = moments + rr.data.items
+                        mHasMore = moments.size < rr.data.total
+                    }
+                    is ApiResult.Err -> mHasMore = false
+                }
+                1 -> when (val rr = safeCall {
+                    Repo.api.userResources(userId, limit = profPageSize, offset = resources.size)
+                }) {
+                    is ApiResult.Ok -> {
+                        if (rr.data.items.isEmpty()) rHasMore = false
+                        else resources = resources + rr.data.items
+                        rHasMore = resources.size < rr.data.total
+                    }
+                    is ApiResult.Err -> rHasMore = false
+                }
+                2 -> when (val rr = safeCall {
+                    Repo.api.userApps(userId, limit = profPageSize, offset = apps.size)
+                }) {
+                    is ApiResult.Ok -> {
+                        if (rr.data.items.isEmpty()) aHasMore = false
+                        else apps = apps + rr.data.items
+                        aHasMore = apps.size < rr.data.total
+                    }
+                    is ApiResult.Err -> aHasMore = false
+                }
+            }
+        } finally {
+            when (which) {
+                0 -> mLoadingMore = false
+                1 -> rLoadingMore = false
+                2 -> aLoadingMore = false
+            }
+        }
+    }
     LaunchedEffect(userId, reload) {
         contentLoading = true
-        val m = safeCall { Repo.api.userMoments(userId) }
-        val r = safeCall { Repo.api.userResources(userId) }
-        val a = safeCall { Repo.api.userApps(userId) }
-        if (m is ApiResult.Ok) moments = m.data.items
-        if (r is ApiResult.Ok) resources = r.data.items
-        if (a is ApiResult.Ok) apps = a.data.items
+        // 重置分页状态
+        mHasMore = true; rHasMore = true; aHasMore = true
+        mLoadingMore = false; rLoadingMore = false; aLoadingMore = false
+        val m = safeCall { Repo.api.userMoments(userId, limit = profPageSize, offset = 0) }
+        val r = safeCall { Repo.api.userResources(userId, limit = profPageSize, offset = 0) }
+        val a = safeCall { Repo.api.userApps(userId, limit = profPageSize, offset = 0) }
+        if (m is ApiResult.Ok) {
+            moments = m.data.items
+            mTotal = m.data.total
+            mHasMore = m.data.items.size < m.data.total
+        }
+        if (r is ApiResult.Ok) {
+            resources = r.data.items
+            rTotal = r.data.total
+            rHasMore = r.data.items.size < r.data.total
+        }
+        if (a is ApiResult.Ok) {
+            apps = a.data.items
+            aTotal = a.data.total
+            aHasMore = a.data.items.size < a.data.total
+        }
+        if (m is ApiResult.Ok && m.data.items.isEmpty()) mTotal = 0
+        if (r is ApiResult.Ok && r.data.items.isEmpty()) rTotal = 0
+        if (a is ApiResult.Ok && a.data.items.isEmpty()) aTotal = 0
         contentLoading = false
     }
 
@@ -122,14 +268,26 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
         label = "headerAlpha",
     )
 
+    var reportOpen by remember { mutableStateOf(false) }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("个人主页", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("title_profile")) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    // REPORT_USER: 看别人主页时才显示举报
+                    if (u != null && !u!!.isSelf) {
+                        IconButton(onClick = { reportOpen = true }) {
+                            Icon(
+                                Icons.Filled.Flag, "举报",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -158,16 +316,106 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
             }
         } else {
             Box(Modifier.fillMaxSize().padding(pad)) {
-                if (usr.pageBg.isNotBlank()) {
-                    AsyncImage(
-                        model = ApiClient.absUrl(usr.pageBg),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.86f)))
-                }
+                // BG_HEADER_V2: 顶部横幅背景图（不再整页铺满）
+                var bgPreview by remember { mutableStateOf(false) }
+                val hasBg = usr.pageBg.isNotBlank()
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    // ---------- 顶部背景横幅（照抄 StarFree userinfo.vue）----------
+                    item(key = "bgheader") {
+                        // 有背景图 → 显示背景图；没背景图 → 用头像模糊当默认背景（照抄源码 bgurl || avatar）
+                        val bgModel = if (hasBg) ApiClient.absUrl(usr.pageBg) else ApiClient.absUrl(usr.avatar)
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(if (hasBg) 200.dp else 150.dp)
+                                .clickable(enabled = hasBg) { bgPreview = true },
+                        ) {
+                            AsyncImage(
+                                model = bgModel,
+                                contentDescription = "背景图",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (hasBg) Modifier else Modifier.blur(22.dp)),
+                            )
+                            // 默认背景（头像模糊）时加一层柔和白雾，避免杂乱
+                            if (!hasBg) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(Color(0xB8FFFFFF)),
+                                )
+                            }
+                            // 底部柔和渐变，让内容过渡自然
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .align(Alignment.BottomCenter)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(Color.Transparent, Color(0x22000000))
+                                        )
+                                    ),
+                            )
+                            // 右上角「查看」提示（仅真实背景图时显示）
+                            if (hasBg) {
+                                Surface(
+                                    color = Color(0x59000000),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(12.dp),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Fullscreen, null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("查看", fontSize = 10.5.sp, color = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                        if (bgPreview && hasBg) {
+                            androidx.compose.ui.window.Dialog(
+                                onDismissRequest = { bgPreview = false },
+                                properties = androidx.compose.ui.window.DialogProperties(
+                                    usePlatformDefaultWidth = false,
+                                ),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black)
+                                        .clickable { bgPreview = false },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    AsyncImage(
+                                        model = ApiClient.absUrl(usr.pageBg),
+                                        contentDescription = "背景图全屏",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    IconButton(
+                                        onClick = { bgPreview = false },
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Close, "关闭",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // ========== 头部 ==========
                     item(key = "header") {
                         Column(
@@ -177,13 +425,28 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                XiaodeAvatar(usr.avatar, 72.dp, usr.levelEffect, usr.isVip)
+                                // FRAME_APP_V2: 个人主页头像 + 框
+                                QfFrameAvatar(
+                                    avatarUrl = usr.avatar,
+                                    frameUrl = usr.frameImage,
+                                    size = 72.dp,
+                                    ringWidth = 2.dp,
+                                )
                                 Spacer(Modifier.width(16.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(
                                         usr.nickname.ifBlank { usr.username },
                                         fontSize = 19.sp, fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    MedalRow(
+                                        roleTag = usr.roleTag,
+                                        isVip = usr.isVip,
+                                        medals = usr.medals ?: emptyList(),
+                                        honor = usr.honor,
+                                        size = 16.dp,
+                                        gap = 2.dp,
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -237,6 +500,53 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 3.dp),
                                         ) { Text(usr.bio, fontSize = 11.sp, color = Color(0xFF7C4DFF)) }
                                     }
+                                    // IP_REGION_V1: 归属地（bio 下方）
+                                    Spacer(Modifier.height(5.dp))
+                                    com.xiaode.community.ui.square.IpRegionChip(
+                                        usr.ipRegion,
+                                        fontSize = 10.sp,
+                                    )
+                                    // PROFILE_TAG_V6: 个性标签美化（渐变胶囊 + 审核状态）
+                                    if ((usr.customize ?: "").isNotBlank()) {
+                                        Spacer(Modifier.height(8.dp))
+                                        val _tagPending = (usr.customizeStatus == "pending")
+                                        Row(
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                                        colors = if (_tagPending)
+                                                            listOf(Color(0xFFFBBF24), Color(0xFFF59E0B))
+                                                        else
+                                                            listOf(Color(0xFFA855F7), Color(0xFF7C3AED))
+                                                    )
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 4.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                if (_tagPending) "\u23F3" else "\u2728",
+                                                fontSize = 10.sp,
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                usr.customize ?: "",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color.White,
+                                                letterSpacing = 0.3.sp,
+                                            )
+                                            if (_tagPending) {
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    "审核中",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White.copy(alpha = 0.85f),
+                                                    fontWeight = FontWeight.Medium,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
@@ -256,6 +566,39 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                 StatCol("粉丝", usr.followerCount, Modifier.weight(1f), enabled = false)
                                 VDivider()
                                 StatCol("关注", usr.followingCount, Modifier.weight(1f), enabled = false)
+                            }
+                            // USER_QR_V1: 看自己主页时，显示「我的二维码」入口
+                            if (usr.isSelf) {
+                                Spacer(Modifier.height(12.dp))
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(BrandBlue.copy(alpha = 0.07f))
+                                        .clickable { showQr = true }
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.QrCode2,
+                                        null,
+                                        tint = BrandBlue,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                    Spacer(Modifier.width(9.dp))
+                                    Text(
+                                        "我的二维码",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        "让别人扫我",
+                                        fontSize = 12.sp,
+                                        color = BrandBlue.copy(alpha = 0.85f),
+                                    )
+                                }
                             }
                             // PROFILE_FAV_ENTRY_V1: 看自己主页时，显示「我的收藏」入口
                             if (usr.isSelf) {
@@ -332,7 +675,12 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                     // ========== Tab 栏（吸顶）==========
                     item(key = "tabs") {
                         ContentTabs(
-                            tabs = listOf("帖子 ${moments.size}", "资源 ${resources.size}", "应用 ${apps.size}"),
+                            // PROFILE_PAGE_V2: 用 total 显示真实总数（不是已加载数）
+                            tabs = listOf(
+                                "帖子 ${if (mTotal > 0) mTotal else moments.size}",
+                                "资源 ${if (rTotal > 0) rTotal else resources.size}",
+                                "应用 ${if (aTotal > 0) aTotal else apps.size}",
+                            ),
                             selected = tab,
                             onSelect = { tab = it },
                         )
@@ -386,6 +734,14 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                         )
                                         Spacer(Modifier.height(6.dp))
                                     }
+                                    // PROFILE_PAGE_V2: 帖子加载更多
+                                    if (mHasMore) {
+                                        item(key = "load_m") {
+                                            ProfLoadMore(mLoadingMore) { scope.launch { loadMoreProfiles(0) } }
+                                        }
+                                    } else if (moments.size > 20) {
+                                        item(key = "end_m") { ProfEnd(mTotal) }
+                                    }
                                 }
                             }
                             1 -> {
@@ -399,7 +755,15 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                     }
                                 } else {
                                     items(resources, key = { "r_${it.id}" }) { r ->
-                                        ResourceCard(r) { nav.navigate("resource_detail/${r.id}") }
+                                        ResourceCard(r, onClick = { nav.navigate("resource_detail/${r.id}") })
+                                    }
+                                    // PROFILE_PAGE_V2: 资源加载更多
+                                    if (rHasMore) {
+                                        item(key = "load_r") {
+                                            ProfLoadMore(rLoadingMore) { scope.launch { loadMoreProfiles(1) } }
+                                        }
+                                    } else if (resources.size > 20) {
+                                        item(key = "end_r") { ProfEnd(rTotal) }
                                     }
                                 }
                             }
@@ -414,7 +778,15 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                                     }
                                 } else {
                                     items(apps, key = { "a_${it.id}" }) { a ->
-                                        AppRow(a) { nav.navigate("app_detail/${a.id}") }
+                                        AppRow(a, onClick = { nav.navigate("app_detail/${a.id}") })
+                                    }
+                                    // PROFILE_PAGE_V2: 应用加载更多
+                                    if (aHasMore) {
+                                        item(key = "load_a") {
+                                            ProfLoadMore(aLoadingMore) { scope.launch { loadMoreProfiles(2) } }
+                                        }
+                                    } else if (apps.size > 20) {
+                                        item(key = "end_a") { ProfEnd(aTotal) }
                                     }
                                 }
                             }
@@ -423,6 +795,84 @@ fun UserProfileScreen(nav: NavController, userId: Int) {
                     item(key = "bottom") { Spacer(Modifier.height(24.dp)) }
                 }
             }
+            // USER_QR_V1: 我的二维码弹窗
+            // REPORT_USER: 用户举报弹窗
+    if (reportOpen && u != null) {
+        com.xiaode.community.ui.square.ReportDialog(
+            onDismiss = { reportOpen = false },
+            onSubmit = { reason, detail ->
+                reportOpen = false
+                scope.launch {
+                    when (val rr = safeCall {
+                        Repo.api.report(ReportIn("user", u!!.id, reason, detail))
+                    }) {
+                        is ApiResult.Ok -> snackbar.showSnackbar("举报已提交，我们会尽快处理")
+                        is ApiResult.Err -> snackbar.showSnackbar(rr.message)
+                    }
+                }
+            },
+        )
+    }
+    if (showQr) {
+                androidx.compose.ui.window.Dialog(onDismissRequest = { showQr = false }) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(20.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "我的二维码",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "让别人扫一扫，直接关注我",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(wpCardBg())
+                                    .padding(12.dp),
+                            ) {
+                                com.xiaode.community.ui.common.QrCodeView(
+                                    content = "XIAODE:USER:" + usr.uid,
+                                    size = 200.dp,
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                usr.nickname.ifBlank { usr.username },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                "UID " + usr.uid,
+                                fontSize = 12.sp,
+                                color = BrandBlue,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            androidx.compose.material3.TextButton(onClick = { showQr = false }) {
+                                Text("关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+
         }
     }
 }

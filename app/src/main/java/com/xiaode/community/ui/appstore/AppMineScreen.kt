@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +59,7 @@ fun AppMineScreen(nav: NavController) {
                                 }
                                 val (txt, col) = when (a.status) {
                                     "approved" -> "已通过" to Color(0xFF4CAF50)
-                                    "rejected" -> ("已驳回：${a.rejectReason}") to Color(0xFFF44336)
+                                    "rejected" -> ("已驳回：${a.rejectReason}") to Color(0xFFEF4444)
                                     else -> "审核中" to Color(0xFFFF9800)
                                 }
                                 Text(txt, fontSize = 12.sp, color = col)

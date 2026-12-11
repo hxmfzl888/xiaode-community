@@ -12,7 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -79,26 +79,9 @@ fun GradientEntry(
 private fun brushAccent(b: Brush): Color = Color(0xFF3CC9A4)
 
 // ==================== VIP 徽章（金粉紫三色）====================
-@Composable
-fun VipBadge(
-    modifier: Modifier = Modifier,
-    text: String = "VIP",
-    fontSize: Int = 9,
-) {
-    Box(
-        modifier
-            .clip(RoundedCornerShape(DS.Radius.xs))
-            .background(DS.Gradient.vip)
-            .padding(horizontal = 6.dp, vertical = 1.5.dp),
-    ) {
-        Text(
-            text,
-            fontSize = fontSize.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-        )
-    }
-}
+// BADGE_UNIFY: 此处的代码绘制版 VipBadge 已删除。
+// 徽章统一使用 ui/common/Widgets.kt 里的图片版（badge_vip.webp），
+// 两个同名且都带默认参数会导致调用歧义，而且生效的是代码绘制版。
 
 /** 用户等级 + VIP 标签组 */
 @Composable

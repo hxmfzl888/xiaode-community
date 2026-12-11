@@ -4,6 +4,7 @@
 审核端看不到发布者昵称/头像，仅能看到其用户 ID。
 """
 from datetime import datetime
+import json
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -12,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..models import (User, Moment, MomentLike, AppItem, Channel, Comment, Reviewer, Report, Notification, Tool,
-                        ResourceItem, LoginLog, ReviewerAgreement)
+                        ResourceItem, LoginLog, ReviewerAgreement, HonorApply)
 from ..deps import get_current_admin
 from ..auth import hash_password, verify_password, create_access_token, decode_token
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/reviewer", tags=["审核端"])
 
@@ -208,22 +210,61 @@ def rv_review_moment(moment_id: int, data: dict,
 
 
 @router.get("/apps", summary="待审/全部应用（匿名）")
-def rv_apps(st: Optional[str] = Query(None), limit: int = Query(100, le=300),
+def rv_apps(st: Optional[str] = Query(None),
+            limit: int = Query(100, le=300),
+            offset: int = Query(0, ge=0),
+            kw: Optional[str] = Query(None),
             db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
     q = db.query(AppItem)
     if st:
         q = q.filter(AppItem.status == st)
-    rows = q.order_by(AppItem.created_at.desc()).limit(limit).all()
+    if kw:
+        like = "%" + kw.strip() + "%"
+        q = q.filter((AppItem.name.like(like)) | (AppItem.package_name.like(like)))
+    total = q.count()
+    rows = q.order_by(AppItem.created_at.desc()).offset(offset).limit(limit).all()
     out = []
     for a in rows:
+        # 截图字段可能是 JSON 字符串，也可能已经是列表
+        shots = []
+        raw = getattr(a, "screenshots", "") or ""
+        if raw:
+            try:
+                v = json.loads(raw) if isinstance(raw, str) else raw
+                shots = v if isinstance(v, list) else [str(v)]
+            except Exception:
+                shots = [s.strip() for s in str(raw).split(",") if s.strip()]
+        # 上传者昵称（匿名原则：只给昵称，不给邮箱等隐私）
+        uname = ""
+        try:
+            u = db.query(User).filter(User.id == a.uploader_id).first()
+            if u:
+                uname = u.nickname or u.username or ""
+        except Exception:
+            pass
         out.append({
             "id": a.id, "name": a.name or "", "package_name": a.package_name or "",
             "version": a.version or "", "summary": a.summary or "",
-            "icon": a.icon or "", "category": a.category or "",
-            "status": a.status, "created_at": a.created_at.isoformat() if a.created_at else "",
-            "author_id": a.uploader_id,
+            "description": a.description or "",
+            "icon": a.icon or "", "screenshots": shots,
+            "category": a.category or "",
+            "upload_type": a.upload_type or "external",
+            "apk_url": a.apk_url or "", "apk_size": a.apk_size or 0,
+            "ext_link": a.ext_link or "",
+            "is_paid": bool(a.is_paid), "price": a.price or 0,
+            "status": a.status, "reject_reason": a.reject_reason or "",
+            "download_count": a.download_count or 0, "view_count": a.view_count or 0,
+            "created_at": a.created_at.isoformat() if a.created_at else "",
+            "author_id": a.uploader_id, "uploader_name": uname,
         })
-    return out
+    # 带分页信息返回
+    return {
+        "items": out,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "has_more": (offset + len(out)) < total,
+    }
 
 
 @router.post("/apps/{app_id}/review", summary="审核应用：通过/驳回")
@@ -342,20 +383,60 @@ def rv_reports(st: Optional[str] = Query("pending"), limit: int = Query(100, le=
     rows = q.order_by(Report.created_at.desc()).limit(limit).all()
     out = []
     for r in rows:
-        # 附上被举报内容快照（匿名）
+        # 附上被举报内容快照（匿名）+ 结构化详情
         snap = ""
-        if r.target_type == "moment":
-            m = db.query(Moment).filter(Moment.id == r.target_id).first()
-            if m:
-                snap = (getattr(m, "title", "") or "") + " | " + (m.content or "")
-        elif r.target_type == "app":
-            a = db.query(AppItem).filter(AppItem.id == r.target_id).first()
-            if a:
-                snap = (a.name or "")
+        info = {"kind": r.target_type, "exists": False}
+        try:
+            if r.target_type == "moment":
+                m = db.query(Moment).filter(Moment.id == r.target_id).first()
+                if m:
+                    snap = (getattr(m, "title", "") or "") + " | " + (m.content or "")
+                    info = {"kind": "moment", "exists": True,
+                            "title": (getattr(m, "title", "") or (m.content or "")[:30]),
+                            "icon": m.avatar or "", "summary": (m.content or "")[:100]}
+            elif r.target_type == "app":
+                a = db.query(AppItem).filter(AppItem.id == r.target_id).first()
+                if a:
+                    snap = (a.name or "")
+                    info = {"kind": "app", "exists": True, "title": a.name or "",
+                            "icon": a.icon or "", "summary": a.summary or "",
+                            "link": a.apk_url or a.ext_link or "",
+                            "category": a.category or "", "size": a.apk_size or 0,
+                            "uploader_id": a.uploader_id or 0, "status": a.status or ""}
+            elif r.target_type == "resource":
+                r2 = db.query(ResourceItem).filter(ResourceItem.id == r.target_id).first()
+                if r2:
+                    snap = (r2.name or "")
+                    info = {"kind": "resource", "exists": True, "title": r2.name or "",
+                            "icon": r2.cover or r2.avatar or "", "summary": r2.summary or "",
+                            "link": r2.download_url or "", "category": r2.category or "",
+                            "size": r2.file_size or 0, "uploader_id": r2.uploader_id or 0,
+                            "status": r2.status or ""}
+            elif r.target_type in ("user", "profile"):
+                u = db.query(User).filter(User.id == r.target_id).first()
+                if u:
+                    nm = u.nickname or u.username or ""
+                    snap = nm + " | " + (u.customize or "")
+                    info = {"kind": "user", "exists": True, "title": nm,
+                            "icon": pub_avatar(u), "honor": getattr(u, "honor", "") or "",
+                            "customize": u.customize or "", "page_bg": u.page_bg or "",
+                            "page_bg_status": getattr(u, "page_bg_status", "none") or "none",
+                            "role_tag": getattr(u, "role_tag", "") or "",
+                            "uid": getattr(u, "uid", u.id)}
+            elif r.target_type == "comment":
+                cm = db.query(Comment).filter(Comment.id == r.target_id).first()
+                if cm:
+                    snap = (cm.content or "")
+                    info = {"kind": "comment", "exists": True,
+                            "title": (cm.content or "")[:40], "icon": cm.avatar or "",
+                            "summary": cm.content or "", "uploader_id": cm.user_id or 0}
+        except Exception as e:
+            info["error"] = str(e)
         out.append({
             "id": r.id, "target_type": r.target_type, "target_id": r.target_id,
             "reason": r.reason or "", "detail": r.detail or "",
             "status": r.status, "snapshot": snap[:200],
+            "target_info": info,
             "reporter_id": r.reporter_id,
             "created_at": r.created_at.isoformat() if r.created_at else "",
         })
@@ -411,6 +492,42 @@ def rv_handle_report(report_id: int, data: dict,
             if verdict == "violation":
                 db.delete(a)
 
+    elif r.target_type == "resource":
+        rsrc = db.query(ResourceItem).filter(ResourceItem.id == r.target_id).first()
+        if rsrc:
+            author_id = rsrc.uploader_id
+            title = (rsrc.name or "")[:20]
+            if verdict == "violation":
+                try:
+                    db.query(ResourceTip).filter(ResourceTip.resource_id == rsrc.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                try:
+                    db.query(ResourceUnlock).filter(ResourceUnlock.resource_id == rsrc.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                db.delete(rsrc)
+    elif r.target_type in ("user", "profile"):
+        u = db.query(User).filter(User.id == r.target_id).first()
+        if u:
+            author_id = u.id
+            title = (u.nickname or u.username or "")[:20]
+            if verdict == "violation":
+                u.page_bg = ""
+                u.page_bg_status = "rejected"
+                u.page_bg_reason = "因举报违规已被清除"
+                u.customize = ""
+    elif r.target_type == "comment":
+        cm = db.query(Comment).filter(Comment.id == r.target_id).first()
+        if cm:
+            author_id = cm.user_id
+            title = (cm.content or "")[:20]
+            if verdict == "violation":
+                try:
+                    db.query(CommentLike).filter(CommentLike.comment_id == cm.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                db.delete(cm)
     r.status = "dismissed" if verdict == "clean" else "handled"
 
     # ---- 通知：举报人 ----
@@ -435,6 +552,57 @@ def rv_handle_report(report_id: int, data: dict,
     db.commit()
     return {"ok": True, "id": r.id, "status": r.status, "verdict": verdict, "removed": verdict == "violation"}
 
+
+
+# ============ 个性标签审核 TAG_AUDIT_V1 ============
+@router.get("/tags", summary="待审个性标签列表")
+def rv_tag_list(st: str = Query("pending"), limit: int = Query(100, le=300),
+                db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    """TAG_AUDIT_V1: 返回待审/已处理的个性标签（匿名，只给用户ID）"""
+    q = db.query(User).filter(User.pending_customize != "")
+    if st and st != "all":
+        q = q.filter(User.customize_status == st)
+    rows = q.order_by(User.id.desc()).limit(limit).all()
+    out = []
+    for u in rows:
+        out.append({
+            "user_id": u.id,
+            "tag": getattr(u, "pending_customize", "") or "",
+            "current": getattr(u, "customize", "") or "",
+            "status": getattr(u, "customize_status", "ok") or "ok",
+        })
+    return out
+
+
+@router.post("/tags/{user_id}/review", summary="审核个性标签：通过/驳回")
+def rv_tag_review(user_id: int, data: dict,
+                  db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    """TAG_AUDIT_V1: approve=通过（保留标签）；否则驳回（清空并通知用户）"""
+    _need_agreement(rv, db)
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    approve = bool(data.get("approve", True))
+    tag = getattr(u, "pending_customize", "") or ""
+    if approve:
+        u.customize = tag
+        u.customize_status = "ok"
+        try:
+            db.add(Notification(user_id=u.id, actor_id=u.id, type="audit",
+                                content="你的个性标签《" + tag + "》已通过审核"))
+        except Exception:
+            pass
+    else:
+        u.customize = ""
+        u.pending_customize = ""
+        u.customize_status = "rejected"
+        try:
+            db.add(Notification(user_id=u.id, actor_id=u.id, type="audit",
+                                content="你的个性标签《" + tag + "》未通过审核，已被移除"))
+        except Exception:
+            pass
+    db.commit()
+    return {"ok": True, "user_id": user_id, "status": u.customize_status}
 
 
 # ============ 资源审核 ============
@@ -539,12 +707,97 @@ def rv_sign_agreement(data: dict, request: Request = None,
 
 @router.get("/stats", summary="审核端概览")
 def rv_stats(db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
-    return {
-        "moment_pending": db.query(Moment).filter(Moment.status == "pending").count(),
-        "app_pending": db.query(AppItem).filter(AppItem.status == "pending").count(),
-        "report_pending": db.query(Report).filter(Report.status == "pending").count(),
-        "resource_pending": db.query(ResourceItem).filter(ResourceItem.status == "pending").count(),
+    """审核端概览：覆盖全部审核类型的待处理数量。"""
+    def _cnt(model, cond):
+        try:
+            return db.query(model).filter(cond).count()
+        except Exception:
+            return 0
+
+    out = {
+        "moment_pending": _cnt(Moment, Moment.status == "pending"),
+        "app_pending": _cnt(AppItem, AppItem.status == "pending"),
+        "resource_pending": _cnt(ResourceItem, ResourceItem.status == "pending"),
+        "report_pending": _cnt(Report, Report.status == "pending"),
+        "tool_pending": _cnt(Tool, Tool.status == "pending"),
+        "channel_pending": _cnt(Channel, Channel.status == "pending"),
+        "comment_pending": _cnt(Comment, Comment.status == "pending"),
+        "avatar_pending": _cnt(User, (User.avatar != "") & (User.avatar_status == "pending")),
+        "bg_pending": _cnt(User, User.page_bg_status == "pending"),
+        "honor_pending": _cnt(HonorApply, HonorApply.status == "pending"),
     }
+    out["total_pending"] = sum(out.values())
+    return out
+
+# ============================================================
+# _rv_honor_v1: 审核端「称呼审核」
+# 审核员可直接处理用户的专属称呼申请（原本仅管理员可用）
+# ============================================================
+@router.get("/honors", summary="称呼申请列表（审核端）")
+def rv_honors(status: str = Query("pending"), limit: int = Query(200, le=500),
+              db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    q = db.query(HonorApply)
+    if status and status != "all":
+        q = q.filter(HonorApply.status == status)
+    rows = q.order_by(HonorApply.id.desc()).limit(limit).all()
+    out = []
+    for r in rows:
+        u = db.query(User).filter(User.id == r.user_id).first()
+        out.append({
+            "id": r.id,
+            "user_id": r.user_id,
+            "nickname": (u.nickname or u.username) if u else "",
+            "username": (u.username or "") if u else "",
+            "avatar": (u.avatar or "") if u else "",
+            "honor": r.honor or "",
+            "status": r.status or "pending",
+            "reason": r.reason or "",
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+            "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else "",
+        })
+    return out
+
+
+@router.post("/honors/{hid}/review", summary="审核称呼（审核端）")
+def rv_review_honor(hid: int, data: dict,
+                    db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    _need_agreement(rv, db)
+    r = db.query(HonorApply).filter(HonorApply.id == hid).first()
+    if not r:
+        raise HTTPException(status_code=404, detail="申请不存在")
+    # 兼容两种入参：approve(bool) 或 verdict("approve"/"reject")
+    if "approve" in data:
+        ok = bool(data.get("approve"))
+    else:
+        ok = (str(data.get("verdict") or "approve").strip() == "approve")
+    reason = (data.get("reason") or "").strip()[:200]
+
+    from datetime import datetime as _dt
+    u = db.query(User).filter(User.id == r.user_id).first()
+    if ok:
+        r.status = "approved"
+        r.reviewed_at = _dt.utcnow()
+        if u:
+            u.honor = r.honor
+            u.honor_status = "approved"
+        notice = "你的专属称呼「" + (r.honor or "") + "」已通过审核"
+    else:
+        r.status = "rejected"
+        r.reason = reason
+        r.reviewed_at = _dt.utcnow()
+        if u:
+            u.honor_status = "rejected"
+        notice = "你的专属称呼「" + (r.honor or "") + "」未通过审核"
+        if reason:
+            notice += "：" + reason
+
+    try:
+        db.add(Notification(user_id=r.user_id, actor_id=r.user_id, type="audit", content=notice))
+    except Exception:
+        pass
+    db.commit()
+    return {"ok": True, "id": r.id, "status": r.status}
+
 
 # ============================================================
 # RV_BAN_USER_V1: 审核端「封禁用户」功能
@@ -664,3 +917,41 @@ def rv_ban_user(user_id: int, data: dict, db: Session = Depends(get_db),
     }
 
 
+
+
+# ============ AVATAR_REVIEW_API：头像审核 ============
+@router.get("/avatars", summary="待审/全部头像（匿名）")
+def rv_avatars(st: Optional[str] = Query(None), limit: int = Query(100, le=300),
+               db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    q = db.query(User).filter(User.avatar != "")
+    if st:
+        q = q.filter(User.avatar_status == st)
+    else:
+        q = q.filter(User.avatar_status == "pending")
+    rows = q.order_by(User.id.desc()).limit(limit).all()
+    return [{"user_id": u.id, "uid": u.uid or "", "avatar": u.avatar or "",
+             "status": (getattr(u, "avatar_status", "") or "approved"),
+             "reason": (getattr(u, "avatar_review_reason", "") or "")} for u in rows]
+
+
+@router.post("/avatars/{user_id}/review", summary="审核头像：通过/驳回")
+def rv_review_avatar(user_id: int, data: dict,
+                     db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    _need_agreement(rv, db)
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    approve = bool(data.get("approve", True))
+    reason = (data.get("reason") or "").strip()[:200]
+    u.avatar_status = "approved" if approve else "rejected"
+    u.avatar_review_reason = "" if approve else reason
+    db.commit()
+    return {"ok": True, "user_id": u.id, "status": u.avatar_status}
+
+
+@router.get("/avatars/stats", summary="头像审核概览")
+def rv_avatar_stats(db: Session = Depends(get_db), rv: Reviewer = Depends(get_current_reviewer)):
+    base = db.query(User).filter(User.avatar != "")
+    return {"pending": base.filter(User.avatar_status == "pending").count(),
+            "approved": base.filter(User.avatar_status == "approved").count(),
+            "rejected": base.filter(User.avatar_status == "rejected").count()}

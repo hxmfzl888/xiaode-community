@@ -281,6 +281,47 @@ html, body {
   background: #fdecea; color: #e74c3c; font-size: 11.5px; font-weight: 600;
   margin-right: 6px;
 }
+/* ---------- 个性标签审核 TAG_AUDIT_UI ---------- */
+.tag-card{margin-bottom:10px;padding:14px;border:1px solid #e5e7eb;border-radius:12px;background:#fff}
+.tag-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tag-pill{display:inline-block;padding:6px 16px;border-radius:16px;font-size:13.5px;
+  font-weight:600;color:#fff;background:linear-gradient(135deg,#A855F7,#7C3AED);
+  box-shadow:0 2px 8px rgba(168,85,247,.32)}
+.tag-uid{font-size:11px;color:#9ca3af;font-family:Consolas,monospace}
+.tag-st{font-size:10.5px;padding:2px 8px;border-radius:8px;font-weight:600}
+.tag-st.pending{background:#FEF3C7;color:#92400E}
+.tag-st.ok{background:#D1FAE5;color:#065F46}
+.tag-st.rejected{background:#FEE2E2;color:#991B1B}
+.tag-acts{margin-top:12px;display:flex;gap:8px}
+.tag-btn{flex:1;padding:9px;border-radius:10px;font-size:12.5px;font-weight:600;
+  cursor:pointer;border:0;transition:.15s}
+.tag-ok{background:#10B981;color:#fff}
+.tag-ok:hover{background:#059669}
+.tag-no{background:#EF4444;color:#fff}
+.tag-no:hover{background:#DC2626}
+/* ---------- 代码文件卡片 CODE_FILE_V1 ---------- */
+.cf-card{margin:10px 0 4px;padding:12px;border:1px solid #e5e7eb;border-radius:12px;background:#fafafa}
+.cf-head{display:flex;align-items:center;gap:10px}
+.cf-icon{width:40px;height:40px;border-radius:10px;background:#eef2ff;display:flex;
+  align-items:center;justify-content:center;font-size:20px;flex:0 0 auto}
+.cf-meta{min-width:0;flex:1}
+.cf-name{font-size:13.5px;font-weight:600;color:#111827;overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap}
+.cf-sub{margin-top:3px;font-size:10.5px;color:#6b7280}
+.cf-lang{display:inline-block;padding:1px 6px;border-radius:4px;background:#e0e7ff;
+  color:#4338ca;font-weight:600}
+.cf-size{margin-left:6px}
+.cf-acts{margin-top:10px;display:flex;gap:8px;flex-wrap:wrap}
+.cf-btn{display:inline-flex;align-items:center;gap:4px;padding:6px 14px;border-radius:20px;
+  font-size:12px;font-weight:600;cursor:pointer;border:1px solid #d1d5db;
+  background:#fff;color:#374151;text-decoration:none;transition:.15s}
+.cf-btn:hover{background:#f3f4f6;border-color:#9ca3af}
+.cf-prev{background:#4f46e5;border-color:#4f46e5;color:#fff}
+.cf-prev:hover{background:#4338ca;border-color:#4338ca}
+.cf-code{margin-top:10px;padding:12px;border-radius:8px;background:#1e1e1e;color:#d4d4d4;
+  font-size:11.5px;line-height:1.6;max-height:400px;overflow:auto;white-space:pre-wrap;
+  word-break:break-all;font-family:Consolas,Monaco,monospace}
+
 </style>
 </head>
 <body>
@@ -324,6 +365,10 @@ html, body {
       <div class="cat-tab" id="catApp" onclick="switchCat('app')">应用<span class="cat-num" id="numApp">0</span></div>
       <div class="cat-tab" id="catRes" onclick="switchCat('res')">资源<span class="cat-num" id="numRes">0</span></div>
       <div class="cat-tab" id="catReport" onclick="switchCat('report')">举报<span class="cat-num" id="numReport">0</span></div>
+      <div class="cat-tab" id="catBg" onclick="switchCat('bg')">背景图<span class="cat-num" id="numBg">0</span></div>
+      <div class="cat-tab" id="catCmt" onclick="switchCat('cmt')">评论<span class="cat-num" id="numCmt">0</span></div><!-- CMT_AUDIT_UI -->
+      <div class="cat-tab" id="catAv" onclick="switchCat('av')">头像<span class="cat-num" id="numAv">0</span></div><!-- AVATAR_LITE_UI -->
+      <div class="cat-tab" id="catTag" onclick="switchCat('tag')">标签<span class="cat-num" id="numTag">0</span></div><!-- TAG_AUDIT_UI -->
     </div>
 
     <div class="tabs" id="statusTabs">
@@ -519,7 +564,12 @@ function switchTab(t) {
   $('tabPending').className = 'tab' + (t === 'pending' ? ' on' : '');
   $('tabApproved').className = 'tab' + (t === 'approved' ? ' on' : '');
   $('tabRejected').className = 'tab' + (t === 'rejected' ? ' on' : '');
-  loadList(t);
+  /* TAG_AUDIT_UI: 标签分类走自己的加载函数 */
+  if (typeof currentCat !== 'undefined' && currentCat === 'tag') {
+    loadTags(t);
+  } else {
+    loadList(t);
+  }
 }
 
 function loadMoments(t) {
@@ -559,6 +609,44 @@ function renderCard(m, tab) {
   var titleHtml = m.title ? '<div class="card-title">' + esc(m.title) + '</div>' : '';
   var bodyHtml = m.content ? '<div class="card-body">' + esc(m.content) + '</div>' : '';
 
+  /* CODE_FILE_V1: 代码文件卡片 */
+  var codeFileHtml = '';
+  if (m.code_file_url) {
+    var cfName = m.code_file_name || 'code.txt';
+    var cfSize = m.code_file_size || 0;
+    var cfLang = (m.lang || '').toLowerCase();
+    var cfExt = (cfName.split('.').pop() || '').toLowerCase();
+    var sizeTxt = cfSize <= 0 ? '未知大小'
+                : (cfSize < 1024 ? cfSize + ' B'
+                : (cfSize < 1048576 ? Math.round(cfSize / 1024) + ' KB'
+                : (cfSize / 1048576).toFixed(1) + ' MB'));
+    var langTxt = (cfExt || cfLang || 'CODE').toUpperCase();
+    var canPrev = ['html', 'htm', 'web', 'css', 'js', 'mjs', ''].indexOf(cfLang) >= 0
+               || ['html', 'htm', 'css', 'js'].indexOf(cfExt) >= 0;
+    var fullUrl = m.code_file_url.indexOf('http') === 0
+                ? m.code_file_url
+                : (location.origin + m.code_file_url);
+
+    codeFileHtml = '<div class="cf-card">'
+      + '<div class="cf-head">'
+      +   '<div class="cf-icon">&#128196;</div>'
+      +   '<div class="cf-meta">'
+      +     '<div class="cf-name">' + esc(cfName) + '</div>'
+      +     '<div class="cf-sub"><span class="cf-lang">' + esc(langTxt) + '</span>'
+      +       ' <span class="cf-size">' + sizeTxt + '</span></div>'
+      +   '</div>'
+      + '</div>'
+      + '<div class="cf-acts">'
+      + (canPrev
+          ? '<button class="cf-btn cf-prev" onclick="cfPreview(' + m.id + ')">&#9654; 预览</button>'
+          : '')
+      + '<button class="cf-btn" onclick="cfCode(' + m.id + ')">&#128196; 查看代码</button>'
+      + '<a class="cf-btn" href="' + esc(fullUrl) + '" download="' + esc(cfName) + '" target="_blank">&#11015; 下载</a>'
+      + '</div>'
+      + '<pre class="cf-code" id="cfcode' + m.id + '" style="display:none"></pre>'
+      + '</div>';
+  }
+
   /* 图片 */
   var imgsHtml = '';
   var imgs = m.images || [];
@@ -570,6 +658,16 @@ function renderCard(m, tab) {
     imgsHtml += '</div>';
   }
 
+  /* 视频 VID_FIX_V1 */
+  var vids = m.videos || [];
+  if (vids.length > 0) {
+    imgsHtml += '<div class="card-imgs">';
+    for (var v = 0; v < vids.length; v++) {
+      imgsHtml += '<video src="' + esc(vids[v]) + '" controls preload="metadata" playsinline '
+               + 'style="width:160px;height:120px;border-radius:8px;object-fit:cover;background:#000;margin:4px 6px 0 0"></video>';
+    }
+    imgsHtml += '</div>';
+  }
   /* 操作 */
   var acts = '';
   if (tab === 'pending') {
@@ -596,11 +694,124 @@ function renderCard(m, tab) {
        +   '</div>'
        +   badge
        + '</div>'
-       + titleHtml + bodyHtml + imgsHtml
+       + titleHtml + bodyHtml + codeFileHtml + imgsHtml
        + acts
        + '</div>';
 }
 
+/* ---------- 个性标签审核 TAG_AUDIT_UI ---------- */
+function loadTags(t) {
+  t = t || 'pending';
+  $('list').innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
+  get('/api/reviewer/tags?st=' + t + '&limit=100', function (err, arr) {
+    if (err) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">⚠️</span>' + esc(err) + '</div>';
+      return;
+    }
+    if (!arr || arr.length === 0) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">🏷️</span>暂无个性标签待审核</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < arr.length; i++) {
+      var u = arr[i];
+      var stTxt = u.status === 'pending' ? '待审核'
+                : (u.status === 'ok' ? '已通过' : '已驳回');
+      html += '<div class="tag-card">';
+      html += '<div class="tag-row">';
+      html += '<span class="tag-pill">' + esc(u.tag || '(空)') + '</span>';
+      html += '<span class="tag-uid">UID ' + esc(String(u.user_id)) + '</span>';
+      html += '<span class="tag-st ' + esc(u.status) + '">' + stTxt + '</span>';
+      html += '</div>';
+      if (u.status === 'pending') {
+        html += '<div class="tag-acts">';
+        html += '<button class="tag-btn tag-ok" onclick="reviewTag(' + u.user_id + ',1,this)">✅ 通过</button>';
+        html += '<button class="tag-btn tag-no" onclick="reviewTag(' + u.user_id + ',0,this)">❌ 驳回</button>';
+        html += '</div>';
+      }
+      html += '</div>';
+    }
+    $('list').innerHTML = html;
+  });
+}
+function reviewTag(uid, approve, btn) {
+  if (!confirm(approve ? '确认通过这个个性标签？' : '确认驳回？标签将被清空')) return;
+  if (btn) { btn.disabled = true; btn.textContent = '处理中...'; }
+  post('/api/reviewer/tags/' + uid + '/review', { approve: !!approve }, function (err, data) {
+    if (err) {
+      alert('操作失败：' + err);
+      if (btn) { btn.disabled = false; btn.textContent = approve ? '✅ 通过' : '❌ 驳回'; }
+      return;
+    }
+    loadTags('pending');
+  });
+}
+/* ---------- 代码文件操作 CODE_FILE_V1 ---------- */
+var _cfCache = {};
+function cfCode(id) {
+  var box = document.getElementById('cfcode' + id);
+  if (!box) return;
+  if (box.style.display === 'none') {
+    if (_cfCache[id]) {
+      box.textContent = _cfCache[id];
+      box.style.display = 'block';
+      return;
+    }
+    box.textContent = '加载中...';
+    box.style.display = 'block';
+    get('/api/admin/moments/code/' + id, function (err, data) {
+      if (err || !data) {
+        box.textContent = '读取失败：' + (err || '无内容');
+        return;
+      }
+      _cfCache[id] = data.code || '';
+      box.textContent = _cfCache[id] || '(空文件)';
+    });
+  } else {
+    box.style.display = 'none';
+  }
+}
+function cfPreview(id) {
+  var box = document.getElementById('cfcode' + id);
+  var code = _cfCache[id];
+  if (!code) {
+    if (box) { box.textContent = '加载中...'; box.style.display = 'block'; }
+    get('/api/admin/moments/code/' + id, function (err, data) {
+      if (err || !data) { if (box) box.textContent = '读取失败'; return; }
+      _cfCache[id] = data.code || '';
+      cfPreview(id);
+    });
+    return;
+  }
+  cfDoPreview(id, code, (_cfCache['lang_' + id] || 'html'));
+}
+function cfDoPreview(id, code, lang) {
+  var w = window.open('', '_blank');
+  if (!w) { alert('请允许弹出窗口以预览'); return; }
+  var l = (lang || '').toLowerCase();
+  var viewport = '<meta name="viewport" content="width=device-width,initial-scale=1">';
+  var html;
+  if (l === 'css') {
+    html = '<!DOCTYPE html><html><head>' + viewport + '<meta charset="utf-8"><style>' + code
+         + '</style></head><body><h1>标题 H1</h1><p>正文示例文本，用于查看样式效果。</p>'
+         + '<a href="#">链接</a> <button>按钮</button><ul><li>列表一</li><li>列表二</li></ul>'
+         + '<div class="box" style="padding:12px;border:1px dashed #ccc">.box 示例</div></body></html>';
+  } else if (l === 'js') {
+    html = '<!DOCTYPE html><html><head>' + viewport + '<meta charset="utf-8">'
+         + '<style>body{font-family:monospace;padding:12px;font-size:13px}'
+         + '.o{background:#f5f5f5;padding:10px;border-radius:6px;white-space:pre-wrap}</style>'
+         + '</head><body><div class="o" id="o"></div><scr' + 'ipt>var b=document.getElementById("o");'
+         + 'function w(s){b.textContent+=s+"\n"}console.log=function(){w([].slice.call(arguments).join(" "))};'
+         + 'try{' + code + '}catch(e){w("Error: "+e.message)}</scr' + 'ipt></body></html>';
+  } else {
+    var hasHtml = /<html|<!doctype/i.test(code);
+    html = hasHtml ? code
+         : '<!DOCTYPE html><html><head>' + viewport + '<meta charset="utf-8"></head><body>' + code + '</body></html>';
+  }
+  w.document.open();
+  w.document.write(html);
+  w.document.close();
+}
 /* ---------- 审核 ---------- */
 function review(id, status, btn) {
   if (!confirm(status === 'approved' ? '确认通过这条内容？' : '确认驳回这条内容？')) return;
@@ -652,12 +863,56 @@ function switchCat(c) {
   $('catApp').className = 'cat-tab' + (c === 'app' ? ' on' : '');
   $('catRes').className = 'cat-tab' + (c === 'res' ? ' on' : '');
   $('catReport').className = 'cat-tab' + (c === 'report' ? ' on' : '');
+  var cbEl = $('catBg');
+  if (cbEl) cbEl.className = 'cat-tab' + (c === 'bg' ? ' on' : '');
+  var ccEl = $('catCmt');
+  if (ccEl) ccEl.className = 'cat-tab' + (c === 'cmt' ? ' on' : '');
+  var caEl = $('catAv');
+  if (caEl) caEl.className = 'cat-tab' + (c === 'av' ? ' on' : '');
+  var ctEl = $('catTag');
+  if (ctEl) ctEl.className = 'cat-tab' + (c === 'tag' ? ' on' : '');
 
   /* 举报只有「待处理」，隐藏状态切换 */
   if (c === 'report') {
     $('statusTabs').style.display = 'none';
     $('statsRow').style.display = 'none';
     loadReports();
+  } else if (c === 'bg') {
+    /* 背景图：保留状态切换（待审/通过/驳回） */
+    $('statusTabs').style.display = '';
+    $('statsRow').style.display = 'none';
+    currentTab = 'pending';
+    $('tabPending').className = 'tab on';
+    $('tabApproved').className = 'tab';
+    $('tabRejected').className = 'tab';
+    loadBgAudit('pending');
+  } else if (c === 'av') {
+    /* 头像：保留状态切换 */
+    $('statusTabs').style.display = '';
+    $('statsRow').style.display = 'none';
+    currentTab = 'pending';
+    $('tabPending').className = 'tab on';
+    $('tabApproved').className = 'tab';
+    $('tabRejected').className = 'tab';
+    loadAvAudit('pending');
+  } else if (c === 'cmt') {
+    /* 评论：保留状态切换 */
+    $('statusTabs').style.display = '';
+    $('statsRow').style.display = 'none';
+    currentTab = 'pending';
+    $('tabPending').className = 'tab on';
+    $('tabApproved').className = 'tab';
+    $('tabRejected').className = 'tab';
+    loadCmtAudit('pending');
+  } else if (c === 'tag') {
+    /* 个性标签：保留状态切换 TAG_AUDIT_UI */
+    $('statusTabs').style.display = '';
+    $('statsRow').style.display = 'none';
+    currentTab = 'pending';
+    $('tabPending').className = 'tab on';
+    $('tabApproved').className = 'tab';
+    $('tabRejected').className = 'tab';
+    loadTags('pending');
   } else {
     $('statusTabs').style.display = '';
     $('statsRow').style.display = '';
@@ -693,6 +948,16 @@ function loadCounts() {
     catCount.report = (err || !a) ? 0 : a.length;
     setNum('numReport', catCount.report);
   });
+  /* 个性标签待审数量 TAG_AUDIT_UI */
+  get('/api/reviewer/tags?st=pending&limit=100', function (err, a) {
+    catCount.tag = (err || !a) ? 0 : a.length;
+    setNum('numTag', catCount.tag);
+  });
+  /* 评论待审数量 CMT_AUDIT_UI */
+  get('/api/admin/comments?st=pending&limit=200', function (err, a) {
+    catCount.cmt = (err || !a) ? 0 : a.length;
+    setNum('numCmt', catCount.cmt);
+  });
 }
 
 /* ---------- 统一入口（原 loadList 已改名 loadMoments） ---------- */
@@ -701,6 +966,160 @@ function loadList(t) {
   if (currentCat === 'app') { loadApps(t); return; }
   if (currentCat === 'res') { loadResources(t); return; }
   if (currentCat === 'report') { loadReports(); return; }
+  if (currentCat === 'bg') { loadBgAudit(t); return; }
+  if (currentCat === 'cmt') { loadCmtAudit(t); return; }<!-- CMT_AUDIT_UI -->
+  if (currentCat === 'av') { loadAvAudit(t); return; }
+}
+
+
+/* ---------- AVATAR_LITE_UI 头像审核 ---------- */
+function loadAvAudit(t) {
+  t = t || 'pending';
+  currentTab = t;
+  $('list').innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
+  get('/api/admin/avatars/pending?st=' + encodeURIComponent(t), function (err, d) {
+    if (err) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">⚠️</span>' + esc(err) + '</div>';
+      return;
+    }
+    var arr = Array.isArray(d) ? d : ((d && d.items) ? d.items : []);
+    if (!arr.length) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">👤</span>' + emptyText(t, '头像') + '</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < arr.length; i++) html += renderAvItem(arr[i], t);
+    $('list').innerHTML = html;
+  });
+}
+function avActsHtml(uid, tab) {
+  if (tab === 'pending') {
+    return '<div class="acts">'
+      + '<button class="act act-ok" onclick="avPass(' + uid + ',this)">✅ 通过</button>'
+      + '<button class="act act-no" onclick="avNo(' + uid + ',this)">❌ 驳回</button>'
+      + '</div>';
+  }
+  if (tab === 'approved') {
+    return '<div class="acts"><button class="act act-no" onclick="avNo(' + uid + ',this)">改判为驳回</button></div>';
+  }
+  return '<div class="acts"><button class="act act-ok" onclick="avPass(' + uid + ',this)">改判为通过</button></div>';
+}
+function renderAvItem(u, tab) {
+  var st = u.status || 'approved';
+  var badge = st === 'pending' ? '<span class="tag pend">待审核</span>'
+    : st === 'approved' ? '<span class="tag appr">已通过</span>'
+    : '<span class="tag rej">已驳回</span>';
+  var meta = '<div class="meta-row">UID：<b>' + esc(u.uid || '-') + '</b>　账号：<b>' + esc(u.username || '-') + '</b></div>';
+  var prev = '<div style="margin:10px 0">'
+    + '<img src="' + esc(u.avatar || '') + '" alt="" onclick="window.open(this.src)" '
+    + 'style="width:88px;height:88px;border-radius:50%;object-fit:cover;background:#eee;cursor:zoom-in">'
+    + '</div>';
+  var reason = (st === 'rejected' && u.reason)
+    ? '<div style="color:#ff5b5b;font-size:13px;margin-bottom:8px">驳回原因：' + esc(u.reason) + '</div>' : '';
+  return '<div class="item">' + meta + prev + reason + avActsHtml(u.user_id, tab) + '</div>';
+}
+function avPass(uid, btn) {
+  if (btn) btn.disabled = true;
+  post('/api/admin/avatars/' + uid + '/review', { approve: true }, function (err) {
+    if (err) { alert('操作失败：' + err); if (btn) btn.disabled = false; return; }
+    loadAvAudit(currentTab);
+    if (typeof loadCounts === 'function') loadCounts();
+  });
+}
+function avNo(uid, btn) {
+  var r = prompt('请输入驳回原因（仅管理员可见）：', '头像包含违规内容');
+  if (r === null) return;
+  if (btn) btn.disabled = true;
+  post('/api/admin/avatars/' + uid + '/review', { approve: false, reason: r || '不符合规范' }, function (err) {
+    if (err) { alert('操作失败：' + err); if (btn) btn.disabled = false; return; }
+    loadAvAudit(currentTab);
+    if (typeof loadCounts === 'function') loadCounts();
+  });
+}
+
+/* ---------- 背景图审核 ---------- */
+function loadBgAudit(t) {
+  t = t || 'pending';
+  currentTab = t;
+  $('list').innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
+  get('/api/vip/bg/list?status=' + encodeURIComponent(t), function (err, d) {
+    if (err) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">⚠️</span>' + esc(err) + '</div>';
+      return;
+    }
+    var arr = (d && d.items) ? d.items : [];
+    if (!arr.length) {
+      $('list').innerHTML = '<div class="empty"><span class="ico">🖼️</span>' + emptyText(t, '背景图') + '</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < arr.length; i++) html += renderBgItem(arr[i], t);
+    $('list').innerHTML = html;
+  });
+}
+
+function bgActsHtml(uid, tab) {
+  if (tab === 'pending') {
+    return '<div class="acts">'
+      + '<button class="act act-ok" onclick="bgPass(' + uid + ',this)">✅ 通过</button>'
+      + '<button class="act act-no" onclick="bgNo(' + uid + ',this)">❌ 驳回</button>'
+      + '</div>';
+  }
+  if (tab === 'approved') {
+    return '<div class="acts"><button class="act act-no" onclick="bgNo(' + uid + ',this)">改判为驳回</button></div>';
+  }
+  return '<div class="acts"><button class="act act-ok" onclick="bgPass(' + uid + ',this)">改判为通过</button></div>';
+}
+
+function renderBgItem(u, tab) {
+  var st = u.page_bg_status || 'none';
+  var iconInner = u.avatar ? '<img src="' + esc(u.avatar) + '" alt="">' : '👤';
+  var meta = '<div class="meta-row">UID：<b>' + u.uid + '</b>　账号：<b>' + esc(u.username || '-') + '</b></div>';
+  var bgPrev = '';
+  if (u.page_bg) {
+    bgPrev = '<div class="card-imgs" style="grid-template-columns:1fr">'
+      + '<img src="' + esc(u.page_bg) + '" alt="" onclick="window.open(this.src)" style="max-height:260px">'
+      + '</div>';
+  }
+  var reason = '';
+  if (st === 'rejected' && u.page_bg_reason) {
+    reason = '<div class="card-body" style="color:#ff5b5b">驳回原因：' + esc(u.page_bg_reason) + '</div>';
+  }
+  return '<div class="card">'
+    + '<div class="card-head">'
+    + '<div class="app-icon">' + iconInner + '</div>'
+    + '<div class="who-col"><div class="who-name">' + esc(u.nickname || u.username || '未命名') + '</div>'
+    + '<div class="who-time">UID ' + u.uid + ' · @' + esc(u.username || '') + '</div></div>'
+    + badgeHtml(st)
+    + '</div>'
+    + meta
+    + reason
+    + bgPrev
+    + bgActsHtml(u.uid, tab)
+    + '</div>';
+}
+
+function bgPass(uid, btn) {
+  if (!confirm('确认通过该用户的背景图？')) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '处理中...'; }
+  post('/api/vip/bg/' + uid + '/approve', {}, function (err) {
+    if (err) { toast('操作失败：' + err); if (btn) { btn.disabled = false; btn.innerHTML = '✅ 通过'; } return; }
+    toast('已通过');
+    loadBgAudit(currentTab);
+    loadCounts();
+  });
+}
+
+function bgNo(uid, btn) {
+  var r = prompt('请输入驳回原因（会展示给用户）：', '图片包含违规内容');
+  if (r === null) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '处理中...'; }
+  post('/api/vip/bg/' + uid + '/reject', { reason: r || '不符合规范' }, function (err) {
+    if (err) { toast('操作失败：' + err); if (btn) { btn.disabled = false; btn.innerHTML = '❌ 驳回'; } return; }
+    toast('已驳回');
+    loadBgAudit(currentTab);
+    loadCounts();
+  });
 }
 
 /* ---------- 应用 ---------- */
@@ -927,6 +1346,72 @@ function reviewItem(kind, id, status, btn) {
     });
   }
 })();
+
+/* ---------- 评论审核 CMT_AUDIT_UI（ES5，兼容 Android 4.4） ---------- */
+function loadCmtAudit(t) {
+  t = t || 'pending';
+  currentTab = t;
+  $('list').innerHTML = '<div class="loading"><div class="spinner"></div>加载中...</div>';
+  get('/api/admin/comments?st=' + encodeURIComponent(t) + '&limit=200', function (err, arr) {
+    if (err) { $('list').innerHTML = '<div class="empty"><span class="ico">⚠️</span>' + esc(err) + '</div>'; return; }
+    if (!arr || arr.length === 0) {
+      var txt = t === 'pending' ? '暂无待审评论' : (t === 'approved' ? '暂无已通过评论' : '暂无已驳回评论');
+      $('list').innerHTML = '<div class="empty"><span class="ico">💬</span>' + txt + '</div>';
+      return;
+    }
+    var html = '';
+    for (var i = 0; i < arr.length; i++) html += renderCmt(arr[i], t);
+    $('list').innerHTML = html;
+  });
+}
+function renderCmt(c, tab) {
+  var st = c.status || 'approved';
+  var badge = st === 'pending'
+    ? '<span class="tag pend">待审核</span>'
+    : (st === 'rejected' ? '<span class="tag rej">已驳回</span>' : '<span class="tag appr">已通过</span>');
+  var content = String(c.content || '');
+  if (content.length > 400) content = content.substring(0, 400) + '…';
+  var h = '<div class="item">';
+  h += '<div class="row1">';
+  h += '<b style="font-size:13px">#' + c.id + '</b> ';
+  h += '<span class="muted">帖子 ' + esc(String(c.moment_id)) + ' · ' + esc(c.username || '') + '(U' + c.user_id + ')</span> ';
+  h += badge;
+  h += '</div>';
+  h += '<div class="content">' + esc(content) + '</div>';
+  if (c.parent_id) h += '<div class="muted" style="font-size:12px">回复 #' + c.parent_id + '</div>';
+  h += '<div class="acts">';
+  if (st === 'pending') {
+    h += '<button class="btn k" onclick="cmtPass(' + c.id + ',this)">✅ 通过</button>';
+    h += '<button class="btn r" onclick="cmtNo(' + c.id + ',this)">❌ 驳回</button>';
+  } else if (st === 'approved') {
+    h += '<button class="btn r" onclick="cmtNo(' + c.id + ',this)">下线</button>';
+  } else {
+    h += '<button class="btn k" onclick="cmtPass(' + c.id + ',this)">改为通过</button>';
+  }
+  h += '</div></div>';
+  return h;
+}
+function cmtPass(id, btn) {
+  if (!confirm('确认通过该评论？通过后所有用户可见。')) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '处理中...'; }
+  post('/api/admin/comments/' + id + '/approve', {}, function (err) {
+    if (err) { toast('操作失败：' + err); if (btn) { btn.disabled = false; btn.innerHTML = '✅ 通过'; } return; }
+    toast('已通过');
+    loadCmtAudit(currentTab);
+    loadCounts();
+  });
+}
+function cmtNo(id, btn) {
+  var r = prompt('请输入驳回原因（可选，会记录在后台）：', '不符合社区规范');
+  if (r === null) return;
+  if (btn) { btn.disabled = true; btn.innerHTML = '处理中...'; }
+  post('/api/admin/comments/' + id + '/reject', {}, function (err) {
+    if (err) { toast('操作失败：' + err); if (btn) { btn.disabled = false; btn.innerHTML = '❌ 驳回'; } return; }
+    toast('已驳回');
+    loadCmtAudit(currentTab);
+    loadCounts();
+  });
+}
 </script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 package com.xiaode.community.ui.mine
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +27,7 @@ import com.xiaode.community.ui.common.LevelBadge
 import com.xiaode.community.ui.common.XiaodeAvatar
 import com.xiaode.community.ui.theme.BrandBlue
 import kotlinx.coroutines.launch
+import com.xiaode.community.ui.theme.tr
 
 /** 等级 / 经验 / 签到 / 任务中心 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,7 +54,7 @@ fun LevelScreen(nav: NavController) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("等级中心", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("title_level")) },
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurfaceVariant) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface, titleContentColor = MaterialTheme.colorScheme.onSurface),
             )
@@ -59,89 +62,133 @@ fun LevelScreen(nav: NavController) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().pageFadeIn().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
             val d = data
-            // ---- 等级卡片 ----
+            // ---- 等级卡片 LEVEL_UI_V2: 简约重构 ----
             Card(
-                Modifier.fillMaxWidth().padding(12.dp),
-                shape = RoundedCornerShape(16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
-                Column(Modifier.padding(18.dp)) {
+                Column(Modifier.padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        XiaodeAvatar(user?.avatar, 62.dp, d?.levelEffect ?: "normal", user?.isVip ?: false)
+                        XiaodeAvatar(user?.avatar, 56.dp, d?.levelEffect ?: "normal", user?.isVip ?: false)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(user?.nickname?.ifBlank { user.username } ?: "我", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                Text(
+                                    user?.nickname?.ifBlank { user.username } ?: "我",
+                                    fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
                                 Spacer(Modifier.width(6.dp))
                                 if (d != null) LevelBadge(d.level, d.levelEffect)
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text("经验值：${d?.exp ?: 0}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "经验 ${d?.exp ?: 0}",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            )
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
+
+                    Spacer(Modifier.height(18.dp))
+
                     val cur = d?.curLevelExp ?: 0
                     val nxt = d?.nextExp ?: 0
                     val exp = d?.exp ?: 0
                     val frac = if (nxt > cur) ((exp - cur).toFloat() / (nxt - cur)).coerceIn(0f, 1f) else 1f
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Lv.${d?.level ?: 1}", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        Text(if (nxt > cur) "距下一级还需 ${(nxt - exp).coerceAtLeast(0)}" else "已满级", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Spacer(Modifier.height(6.dp))
+
                     LinearProgressIndicator(
                         progress = { frac },
-                        modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(6.dp)),
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color(0xFFE8ECF4),
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     )
-                    Spacer(Modifier.height(12.dp))
-                    val effName = when (d?.levelEffect) {
-                        "aurora" -> "极光特效 ✨"
-                        "gold" -> "金色特效 🌟"
-                        "blue" -> "蓝色特效 💙"
-                        else -> "普通样式"
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Lv.${d?.level ?: 1}",
+                            fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            if (nxt > cur) "还差 ${(nxt - exp).coerceAtLeast(0)} 经验升级" else "已满级",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
                     }
-                    Text("当前等级特效：$effName", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            // ---- 签到 ----
-            Card(
+            // ---- 签到 SIGN_SIMPLE_V2: 极简设计 ----
+            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
+            Box(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
             ) {
-                Column(Modifier.padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("每日签到", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFFB26A00))
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        if (d?.signedToday == true) "今天已签到，明天再来～" else "签到可得经验，会员双倍哦！",
-                        fontSize = 12.sp, color = Color(0xFFB26A00).copy(0.8f),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                signing = true
-                                when (val r = safeCall { api.sign() }) {
-                                    is ApiResult.Ok -> {
-                                        snackbar.showSnackbar(r.data.msg.ifBlank { "签到成功" })
-                                        load()
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "每日签到",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            if (d?.signedToday == true) "今天已签到" else "20 经验 + 金币",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                        )
+                    }
+                    val signed = d?.signedToday == true
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (signed) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                else MaterialTheme.colorScheme.primary
+                            )
+                            .clickable(enabled = !signing && !signed) {
+                                scope.launch {
+                                    signing = true
+                                    when (val r = safeCall { api.sign() }) {
+                                        is ApiResult.Ok -> {
+                                            snackbar.showSnackbar(r.data.msg.ifBlank { "签到成功" })
+                                            load()
+                                        }
+                                        is ApiResult.Err -> snackbar.showSnackbar(r.message)
                                     }
-                                    is ApiResult.Err -> snackbar.showSnackbar(r.message)
+                                    signing = false
                                 }
-                                signing = false
                             }
-                        },
-                        enabled = !signing && d?.signedToday != true,
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFB300), contentColor = Color.White),
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
                     ) {
-                        Text(if (d?.signedToday == true) "已签到" else if (signing) "签到中..." else "立即签到")
+                        Text(
+                            when {
+                                signed -> "已签到"
+                                signing -> "签到中"
+                                else -> "签到"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (signed) MaterialTheme.colorScheme.onSurfaceVariant
+                                    else Color.White,
+                        )
                     }
                 }
             }
+            Spacer(Modifier.height(8.dp))
 
             // ---- 任务 ----
             Spacer(Modifier.height(6.dp))

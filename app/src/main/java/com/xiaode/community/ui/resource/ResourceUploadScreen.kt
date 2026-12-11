@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.resource
 
+import com.xiaode.community.ui.common.QfToast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -11,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +47,6 @@ fun ResourceUploadScreen(nav: NavController) {
     var category by remember { mutableStateOf("") }
     var cover by remember { mutableStateOf("") }
     val shots = remember { mutableStateListOf<String>() }
-    var resType by remember { mutableStateOf("link") }
     var link by remember { mutableStateOf("") }
     var fileUrl by remember { mutableStateOf("") }
     var fileName by remember { mutableStateOf("") }
@@ -94,7 +95,7 @@ fun ResourceUploadScreen(nav: NavController) {
     val canSubmit by remember {
         derivedStateOf {
             !submitting && name.trim().length >= 2 &&
-                (if (resType == "link") link.isNotBlank() else fileUrl.isNotBlank()) &&
+                link.isNotBlank() &&   // LINK_ONLY_V1: 仅支持外链
                 (!isPaid || price.toIntOrNull()?.let { it > 0 } == true)
         }
     }
@@ -124,19 +125,19 @@ fun ResourceUploadScreen(nav: NavController) {
                                     category = category,
                                     cover = cover,
                                     screenshots = shots.toList(),
-                                    resType = resType,
-                                    downloadUrl = if (resType == "link") link.trim() else fileUrl.trim(),
+                                    resType = "link",   // LINK_ONLY_V1
+                                    downloadUrl = link.trim(),
                                     fileSize = fileSize,
                                     isPaid = isPaid,
                                     price = if (isPaid) (price.toIntOrNull() ?: 0) else 0,
                                 )
                                 when (val r = safeCall { Repo.api.createResource(body) }) {
                                     is ApiResult.Ok -> {
-                                        snackbar.showSnackbar("提交成功，等待审核")
+                                        QfToast.ok("上传资源成功，等待审核")
                                         nav.popBackStack()
                                     }
                                     is ApiResult.Err -> {
-                                        snackbar.showSnackbar(r.message)
+                                        QfToast.fail("上传资源失败", r.message)
                                         submitting = false
                                     }
                                 }
@@ -357,58 +358,28 @@ fun ResourceUploadScreen(nav: NavController) {
 
             Spacer(Modifier.height(8.dp))
 
-            // ===== 下载方式 =====
+            // ===== 下载链接 =====
             FormCard {
                 Text(
-                    "资源获取方式",
+                    "下载链接",
                     fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TypeChip("下载链接", resType == "link") { resType = "link" }
-                    TypeChip("上传文件", resType == "direct") { resType = "direct" }
-                }
-                Spacer(Modifier.height(9.dp))
-                if (resType == "link") {
-                    OutlinedTextField(
-                        value = link,
-                        onValueChange = { link = it },
-                        placeholder = { Text("https:// 网盘或直链地址（必填）", fontSize = 13.5.sp) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent,
-                        ),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp),
-                    )
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable {
-                                // 文件选择
-                            }
-                            .padding(13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.Filled.UploadFile, null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                        Spacer(Modifier.width(9.dp))
-                        Text(
-                            if (fileUrl.isBlank()) "选择文件上传（需大会员，最大 200MB）"
-                            else "${fileName}（${fileSize / 1024 / 1024}MB）",
-                            fontSize = 13.sp,
-                            color = if (fileUrl.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                // LINK_ONLY_V1: 仅支持外链下载地址
+                Spacer(Modifier.height(2.dp))
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    placeholder = { Text("https:// 网盘或直链地址（必填）", fontSize = 13.5.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                    ),
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.5.sp),
+                )
             }
 
             Spacer(Modifier.height(8.dp))

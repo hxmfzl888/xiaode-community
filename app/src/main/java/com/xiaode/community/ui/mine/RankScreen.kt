@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +76,7 @@ class RankViewModel : ViewModel() {
 fun RankScreen(nav: NavController) {
     val vm: RankViewModel = viewModel()
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(Unit) { vm.load() }
+    LaunchedEffect(Unit) { vm.load(type = "sign", range = "day") }
 
     Scaffold(
         topBar = {
@@ -93,25 +94,32 @@ fun RankScreen(nav: NavController) {
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // 榜单类型：签到 / 发帖
+            // RANK_SCREEN_SIGNONLY_V1: 只保留签到榜（今日按签到时间排名）
+            //   名次 1 = 今天第一个签到的人；每天零点自动重置。
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                SegChip("签到榜", ui.type == "sign") { vm.load(type = "sign") }
-                SegChip("发帖榜", ui.type == "post") { vm.load(type = "post") }
-                SegChip("富豪榜", ui.type == "rich") { vm.load(type = "rich") }
+                Box(
+                    Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        "今日签到榜",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "谁签得早，谁排前面",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            // 周期：总榜 / 日榜 / 周榜
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                SegChip("总榜", ui.range == "all") { vm.load(range = "all") }
-                SegChip("日榜", ui.range == "day") { vm.load(range = "day") }
-                SegChip("周榜", ui.range == "week") { vm.load(range = "week") }
-            }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(2.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             val data = ui.data
@@ -123,10 +131,10 @@ fun RankScreen(nav: NavController) {
                     LazyColumn(Modifier.fillMaxSize()) {
                         // 我的排名（若在榜外也提示）
                         item(key = "me") {
-                            MyRankBar(data, isRich = ui.type == "rich")
+                            MyRankBar(data)
                         }
                         itemsIndexed(data.items, key = { _, it -> "rk_" + it.userId }) { _, it ->
-                            RankRow(it, isRich = ui.type == "rich") { nav.navigate("user/" + it.userId) }
+                            RankRow(it) { nav.navigate("user/" + it.userId) }
                         }
                         item { Spacer(Modifier.height(30.dp)) }
                     }
@@ -245,10 +253,13 @@ private fun RankRow(it: RankItemOut, isRich: Boolean = false, onClick: () -> Uni
                 if (it.isVip) { Spacer(Modifier.width(4.dp)); VipBadge() }
             }
         }
+        // RANK_SCREEN_SIGNONLY_V1: 签到榜不显示分数，改为「第 N 签」——
+        //   名次本身就是签到顺序，直接告诉用户今天是第几个签到的。
         Text(
-            // STARFREE_V3_FIX: score 为 Int，需先转 Double 再格式化，避免 IllegalFormatConversionException
-            fmtScore(it.score, isRich),
-            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+            "第 ${it.rank} 签",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
         )
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

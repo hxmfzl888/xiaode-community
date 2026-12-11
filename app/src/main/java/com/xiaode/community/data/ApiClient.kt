@@ -18,9 +18,16 @@ import java.util.concurrent.TimeUnit
  */
 object ApiClient {
 
-    const val BASE_URL = "https://api.delai.fun/"
+    const val BASE_URL = "https://api.example.com/"
     /** 图片/视频统一走 API 域名（已废弃 img.i520.gay CDN） */
-    const val MEDIA_BASE = "https://api.delai.fun/"
+    const val MEDIA_BASE = "https://api.example.com/"
+    /**
+     * API_TOKEN_GUARD_V1: 后端访问口令。
+     * 后端 .env 的 API_KEY_ENABLED=1 时，不带此头的请求一律 401。
+     * 注意：这个值在客户端是可被反编译看到的，它防的是「随便扫接口」，
+     * 不是防「有心人逆向」。真正的权限还是靠用户登录 token。
+     */
+    const val API_KEY = "xd_1-0aIQMiYhAr0VzYoxhDMIGmCj1HUncH"
 
     /** 后端返回的相对路径（/uploads/xxx） → 拼成完整 URL */
     fun absUrl(path: String?): String {
@@ -69,6 +76,8 @@ object ApiClient {
                 tokenProvider()?.let { tk ->
                     if (tk.isNotEmpty()) builder.addHeader("Authorization", "Bearer $tk")
                 }
+                // API_TOKEN_GUARD_V1: 后端口令（无口令无法访问 API）
+                if (API_KEY.isNotEmpty()) builder.addHeader("X-Api-Key", API_KEY)
                 chain.proceed(builder.build())
             }
             .addInterceptor(logging)

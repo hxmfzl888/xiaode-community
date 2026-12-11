@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.auth
 
+import com.xiaode.community.ui.common.AvatarCropScreen
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,7 +11,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCode
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Add
@@ -22,8 +25,10 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.border
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -72,6 +77,11 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
     var password by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
+    // EMAIL_DOMAIN_V1: 邮箱域名选择
+    var emailLocal by remember { mutableStateOf("") }
+    var emailDomain by remember { mutableStateOf("@qq.com") }
+    var domainMenu by remember { mutableStateOf(false) }
+    var customDomain by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var showPwd by remember { mutableStateOf(false) }
     var agreed by remember { mutableStateOf(false) }
@@ -80,12 +90,20 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
     // CAPTCHA_UI_V1: 人机验证弹窗
     var showCaptcha by remember { mutableStateOf(false) }
     var captchaQ by remember { mutableStateOf("") }
+    // CAPTCHA_IMG_V1: 图片验证码地址
+    var captchaImage by remember { mutableStateOf("") }
     var captchaToken by remember { mutableStateOf("") }
     var captchaInput by remember { mutableStateOf("") }
     var captchaLoading by remember { mutableStateOf(false) }
     // 记住"验证通过后要发给哪个邮箱/用途"
     var pendingEmail by remember { mutableStateOf("") }
     var pendingPurpose by remember { mutableStateOf("register") }
+    // AGG_LOGIN_UI_V1: 第三方登录（QQ / GitHub）状态机
+    val aggState = rememberAggLoginState(
+        snackbar = snackbar,
+        scope = scope,
+        onLoggedIn = onLoggedIn,
+    )
     var showForgot by remember { mutableStateOf(false) }
 
     // ===== 两步式状态 =====
@@ -98,6 +116,8 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
     var pfBio by remember { mutableStateOf("") }
     var pfAvatarUrl by remember { mutableStateOf("") }
     var pfUploading by remember { mutableStateOf(false) }
+    /** AVATAR_CROP_V1: 待裁剪的图片字节（非空 = 显示裁剪页） */
+    var pfCropBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pfAvatarBytes by remember { mutableStateOf<ByteArray?>(null) }
 
     // 验证码倒计时
@@ -181,6 +201,8 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
             onBio = { pfBio = it },
             avatarUrl = pfAvatarUrl,
             uploading = pfUploading,
+            cropBytes = pfCropBytes,
+            onCropCancel = { pfCropBytes = null },
             onPickAvatar = { bytes ->
                 scope.launch {
                     pfUploading = true
@@ -293,13 +315,24 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
             )
             Spacer(Modifier.height(34.dp))
-            // ---- 用户名 ----
+            // ---- 账号（用户名或邮箱）----
+            // EMAIL_LOGIN_V1: 支持邮箱登录
+            //   后端 login 接口已支持：用户名查不到且含 @ 时按 email 查（auth_router.py L379-380）
+            //   这里只需放开输入限制 + 改提示文案，把 @ 当作邮箱识别
             SfAuthField(
                 value = username,
                 onValueChange = { username = it },
-                label = "用户名",
-                icon = Icons.Filled.Person,
+                label = if (isRegister) "用户名" else "用户名 / 邮箱",
+                icon = if (!isRegister && username.contains("@")) Icons.Filled.Email else Icons.Filled.Person,
             )
+            if (!isRegister && username.contains("@")) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "将使用邮箱登录：" + username.trim(),
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                )
+            }
             Spacer(Modifier.height(12.dp))
             // ---- 密码 ----
             SfAuthField(
@@ -315,13 +348,147 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
             AnimatedVisibility(visible = isRegister) {
                 Column {
                     Spacer(Modifier.height(12.dp))
-                    SfAuthField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = "邮箱",
-                        icon = Icons.Filled.Email,
-                        keyboardType = KeyboardType.Email,
-                    )
+                    // EMAIL_DOMAIN_V1: 邮箱引导 + 域名快捷选择
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.07f))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            "💡 没有邮箱？输入你的 QQ 号，点「获取验证码」，再去 QQ 邮箱里查看即可",
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    // 邮箱输入：左输入框 + 右域名下拉
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(horizontal = 15.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Email, null,
+                            Modifier.size(19.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (emailLocal.isEmpty()) {
+                                Text(
+                                    "邮箱 / QQ号",
+                                    fontSize = 14.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                )
+                            }
+                            androidx.compose.foundation.text.BasicTextField(
+                                value = emailLocal,
+                                onValueChange = { v ->
+                                    emailLocal = v.filter { !it.isWhitespace() && it != '@' }
+                                    email = if (emailDomain == "@其他") {
+                                        if (customDomain.isNotBlank()) emailLocal + "@" + customDomain
+                                        else emailLocal
+                                    } else emailLocal + emailDomain
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = KeyboardType.Email
+                                ),
+                                cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = androidx.compose.ui.text.TextStyle(
+                                    fontSize = 14.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                            )
+                        }
+                        // 域名下拉
+                        Box {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                                    .clickable { domainMenu = true }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    if (emailDomain == "@其他") "@…" else emailDomain,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Icon(
+                                    Icons.Filled.ArrowDropDown, null,
+                                    Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = domainMenu,
+                                onDismissRequest = { domainMenu = false },
+                            ) {
+                                listOf("@qq.com", "@gmail.com", "@hotmail.com", "@huawei.com", "@其他").forEach { d ->
+                                    DropdownMenuItem(
+                                        text = { Text(d, fontSize = 13.5.sp) },
+                                        onClick = {
+                                            emailDomain = d
+                                            domainMenu = false
+                                            email = if (d == "@其他") {
+                                                if (customDomain.isNotBlank()) emailLocal + "@" + customDomain
+                                                else emailLocal
+                                            } else emailLocal + d
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // 选「其他」时手填域名
+                    if (emailDomain == "@其他") {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .padding(horizontal = 15.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("@", fontSize = 14.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (customDomain.isEmpty()) {
+                                    Text(
+                                        "输入域名，如 example.com",
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                                    )
+                                }
+                                androidx.compose.foundation.text.BasicTextField(
+                                    value = customDomain,
+                                    onValueChange = {
+                                        customDomain = it.filter { c -> !c.isWhitespace() && c != '@' }
+                                        email = if (customDomain.isNotBlank()) emailLocal + "@" + customDomain
+                                        else emailLocal
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                    textStyle = androidx.compose.ui.text.TextStyle(
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) {
@@ -346,12 +513,14 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                                 pendingPurpose = "register"
                                 captchaInput = ""
                                 captchaToken = ""
+                                captchaImage = ""
                                 captchaLoading = true
                                 showCaptcha = true
                                 scope.launch {
                                     when (val cr = safeCall { Repo.api.getCaptcha() }) {
                                         is ApiResult.Ok -> {
                                             captchaQ = cr.data.question
+                                            captchaImage = cr.data.imageUrl
                                             captchaToken = cr.data.token
                                         }
                                         is ApiResult.Err -> {
@@ -375,6 +544,50 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                             )
                         }
                     }
+                }
+            }
+            // QR_LOGIN_ENTRY_V1: 扫码登录入口（仅登录模式）
+            if (!isRegister) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.07f))
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.8f),
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                )
+                            ),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .clickable { nav.navigate("scan") }
+                        .padding(horizontal = 16.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.QrCode,
+                        null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        "扫码登录",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "电脑端免密",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                    )
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -482,6 +695,9 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                     code = ""
                     nickname = ""
                     email = ""
+                    emailLocal = ""
+                    emailDomain = "@qq.com"
+                    customDomain = ""
                 },
                 shape = RoundedCornerShape(50),
             ) {
@@ -523,7 +739,7 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                         modifier = Modifier.clickable {
                             try {
                                 ctx.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://api.delai.fun/terms"))
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://api.example.com/terms"))
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                 )
                             } catch (e: Exception) { }
@@ -545,6 +761,14 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                     )
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            // AGG_LOGIN_UI_V1: 第三方登录（QQ / GitHub）
+            if (!isRegister) {
+                AggLoginSection(
+                    snackbar = snackbar,
+                    onNeedCaptcha = { type -> aggState.onStartLogin(type) },
+                )
+            }
             Spacer(Modifier.height(24.dp))
             Text(
                 "小德社区 · 由个人开发者独立运营",
@@ -554,10 +778,36 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
             Spacer(Modifier.height(30.dp))
         }
     }
+    // AGG_PROFILE_UI_V1: 第三方登录 —— 完善资料（用户名+密码必填）
+    if (aggState.showProfile) {
+        AggProfileDialog(
+            provider = aggState.profileType,
+            thirdNick = aggState.profileNick,
+            thirdAvatar = aggState.profileAvatar,
+            loading = aggState.profileLoading,
+            error = aggState.profileError,
+            onDismiss = aggState.onDismissProfile,
+            onSubmit = { u, p, n, a -> aggState.onSubmitProfile(u, p, n, a) },
+        )
+    }
+    // AGG_LOGIN_UI_V1: 第三方登录 —— 人机验证弹窗
+    if (aggState.showCaptcha) {
+        CaptchaDialog(
+            question = aggState.captchaQ,
+            imageUrl = aggState.captchaImage,
+            input = aggState.captchaInput,
+            onInput = aggState.onCaptchaInput,
+            loading = aggState.captchaLoading,
+            onRefresh = aggState.onCaptchaRefresh,
+            onConfirm = aggState.onCaptchaConfirm,
+            onDismiss = aggState.onCaptchaDismiss,
+        )
+    }
     // CAPTCHA_UI_V1: 人机验证弹窗
     if (showCaptcha) {
         CaptchaDialog(
             question = captchaQ,
+            imageUrl = captchaImage,
             input = captchaInput,
             onInput = { captchaInput = it },
             loading = captchaLoading,
@@ -568,6 +818,7 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                     when (val cr = safeCall { Repo.api.getCaptcha() }) {
                         is ApiResult.Ok -> {
                             captchaQ = cr.data.question
+                                            captchaImage = cr.data.imageUrl
                             captchaToken = cr.data.token
                         }
                         is ApiResult.Err -> snackbar.showSnackbar(cr.message)
@@ -609,6 +860,7 @@ fun LoginScreen(nav: NavController, onLoggedIn: () -> Unit) {
                                 when (val cr2 = safeCall { Repo.api.getCaptcha() }) {
                                     is ApiResult.Ok -> {
                                         captchaQ = cr2.data.question
+                                            captchaImage = cr2.data.imageUrl
                                         captchaToken = cr2.data.token
                                     }
                                     is ApiResult.Err -> {}
@@ -694,7 +946,7 @@ private fun ConfirmLoginPage(
             ) {
                 if (u.avatar.isNotBlank()) {
                     AsyncImage(
-                        model = u.avatar,
+                        model = com.xiaode.community.data.ApiClient.absUrl(u.avatar),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -806,6 +1058,8 @@ private fun CompleteProfilePage(
     avatarUrl: String,
     uploading: Boolean,
     onPickAvatar: (ByteArray) -> Unit,
+    cropBytes: ByteArray?,
+    onCropCancel: () -> Unit,
     onBack: () -> Unit,
     onConfirm: () -> Unit,
     loading: Boolean,
@@ -829,6 +1083,25 @@ private fun CompleteProfilePage(
         }
     }
 
+    // AVATAR_CROP_V1: 选完图先进裁剪页
+    if (cropBytes != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = onCropCancel,
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            AvatarCropScreen(
+                sourceBytes = cropBytes,
+                onCancel = onCropCancel,
+                onCropped = { b ->
+                    onCropCancel()
+                    onPickAvatar(b)
+                },
+            )
+        }
+        return
+    }
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { pad ->
         Column(
             Modifier
@@ -890,7 +1163,7 @@ private fun CompleteProfilePage(
                             color = MaterialTheme.colorScheme.primary,
                         )
                         avatarUrl.isNotBlank() -> AsyncImage(
-                            model = avatarUrl,
+                            model = com.xiaode.community.data.ApiClient.absUrl(avatarUrl),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -1133,6 +1406,15 @@ private fun ForgotPasswordDialog(onDismiss: () -> Unit, snackbar: SnackbarHostSt
     var countdown by remember { mutableIntStateOf(0) }
     var submitting by remember { mutableStateOf(false) }
 
+    // CAPTCHA_FORGOT_V7: 忘记密码人机验证状态
+    var fCapShow by remember { mutableStateOf(false) }
+    var fCapQ by remember { mutableStateOf("") }
+    // CAPTCHA_IMG_V1: 忘记密码弹窗的图片验证码
+    var fCapImage by remember { mutableStateOf("") }
+    var fCapToken by remember { mutableStateOf("") }
+    var fCapInput by remember { mutableStateOf("") }
+    var fCapLoading by remember { mutableStateOf(false) }
+
     LaunchedEffect(countdown) {
         if (countdown > 0) { kotlinx.coroutines.delay(1000); countdown -= 1 }
     }
@@ -1194,6 +1476,72 @@ private fun ForgotPasswordDialog(onDismiss: () -> Unit, snackbar: SnackbarHostSt
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+
+    // CAPTCHA_FORGOT_V6: 人机验证弹窗
+    if (fCapShow) {
+        CaptchaDialog(
+            question = fCapQ,
+            imageUrl = fCapImage,
+            input = fCapInput,
+            onInput = { fCapInput = it },
+            loading = fCapLoading,
+            onRefresh = {
+                fCapInput = ""
+                fCapLoading = true
+                scope.launch {
+                    when (val cr = safeCall { Repo.api.getCaptcha() }) {
+                        is ApiResult.Ok -> {
+                            fCapQ = cr.data.question
+                            fCapToken = cr.data.token
+                            fCapImage = cr.data.imageUrl
+                        }
+                        is ApiResult.Err -> snackbar.showSnackbar(cr.message)
+                    }
+                    fCapLoading = false
+                }
+            },
+            onConfirm = {
+                val ans = fCapInput.trim().toIntOrNull()
+                if (ans == null) {
+                    scope.launch { snackbar.showSnackbar("请输入计算结果") }
+                } else {
+                    scope.launch {
+                        fCapLoading = true
+                        val r = safeCall {
+                            api.sendCode(
+                                SendCodeIn(
+                                    email = email.trim(),
+                                    purpose = "reset",
+                                    captchaToken = fCapToken,
+                                    captchaAnswer = ans,
+                                )
+                            )
+                        }
+                        fCapLoading = false
+                        when (r) {
+                            is ApiResult.Ok -> {
+                                fCapShow = false
+                                snackbar.showSnackbar("验证码已发送，请查收邮箱")
+                                countdown = 60
+                            }
+                            is ApiResult.Err -> {
+                                snackbar.showSnackbar(r.message)
+                                when (val cr2 = safeCall { Repo.api.getCaptcha() }) {
+                                    is ApiResult.Ok -> {
+                                        fCapQ = cr2.data.question
+                                        fCapToken = cr2.data.token
+                                        fCapInput = ""
+                                    }
+                                    else -> {}
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            onDismiss = { fCapShow = false },
+        )
+    }
 }
 
 
@@ -1202,8 +1550,9 @@ private fun ForgotPasswordDialog(onDismiss: () -> Unit, snackbar: SnackbarHostSt
 // 一道简单算术题，答对才发验证码。换一题 / 取消 / 确认三个动作。
 // ============================================================
 @Composable
-private fun CaptchaDialog(
+internal fun CaptchaDialog(
     question: String,
+    imageUrl: String = "",
     input: String,
     onInput: (String) -> Unit,
     loading: Boolean,
@@ -1238,16 +1587,23 @@ private fun CaptchaDialog(
                 )
                 Spacer(Modifier.height(14.dp))
 
-                // 题目卡片
+                // CAPTCHA_IMG_V1: 题目卡片（优先显示白紫科技风图片）
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f))
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFF7F4FF))
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(Color(0xFFDDD3FE), Color(0xFFC4B5FD))
+                            ),
+                            RoundedCornerShape(16.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (loading && question.isBlank()) {
+                    if (loading && imageUrl.isBlank() && question.isBlank()) {
                         CircularProgressIndicator(
                             Modifier.size(18.dp),
                             strokeWidth = 2.dp,
@@ -1255,7 +1611,37 @@ private fun CaptchaDialog(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text("加载中…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (imageUrl.isNotBlank()) {
+                        // 图片版验证码
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(64.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = com.xiaode.community.data.ApiClient.absUrl(imageUrl),
+                                contentDescription = "验证码",
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "换一题",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF3CC9A4),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = !loading) { onRefresh() }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
                     } else {
+                        // 回退：文字题（图片接口异常时仍能注册）
                         Text(
                             question.ifBlank { "— — —" },
                             fontSize = 20.sp,
@@ -1263,7 +1649,6 @@ private fun CaptchaDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
-                        // 换一题
                         Text(
                             "换一题",
                             fontSize = 12.sp,

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, Moment, MomentLike, Channel, ChannelMember
 from ..deps import get_current_user_optional
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/search", tags=["搜索"])
 
@@ -58,7 +59,7 @@ def search_moments(q: str = Query("", max_length=60),
             "user_id": m.user_id,
             "nickname": ((u.nickname or u.username or "") if u else ""),
             "username": ((u.username or "") if u else ""),
-            "avatar": ((u.avatar or "") if u else ""),
+            "avatar": pub_avatar(u),
             "comment_count": 0, "like_count": like_cnt, "liked": liked,
             "level": getattr(u, "level", 1) if u else 1,
             "level_effect": getattr(u, "level_effect", "normal") if u else "normal",
@@ -100,7 +101,7 @@ def search_users(
             "uid": (getattr(u, "uid", "") or ""),
             "nickname": u.nickname or u.username,
             "username": u.username,
-            "avatar": u.avatar or "",
+            "avatar": pub_avatar(u),
             "bio": (getattr(u, "bio", "") or ""),
             "level": 1,
             "is_vip": _vip(u),

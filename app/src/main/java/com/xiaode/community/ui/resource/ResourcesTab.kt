@@ -1,24 +1,24 @@
 package com.xiaode.community.ui.resource
 
+import com.xiaode.community.ui.common.PhKind
+import com.xiaode.community.ui.common.KindPlaceholderFill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,394 +26,333 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.xiaode.community.data.*
-import com.xiaode.community.ui.common.EmptyBox
-import com.xiaode.community.ui.common.EntranceAnimation
-import com.xiaode.community.ui.common.pressScale
-import kotlinx.coroutines.launch
-import com.xiaode.community.ui.common.SkeletonPostList
-import com.xiaode.community.ui.common.EmptyState
-import com.xiaode.community.ui.common.IconEmptyState
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Search
+import com.xiaode.community.ui.common.*
+import com.xiaode.community.ui.common.GlobalRefresh
 
 /**
- * 资源中心：卡片式列表 + 搜索 + 分类筛选 + 排序
- * 布局参照 StarFree「分类」卡片网格思路，与广场频道页风格统一
+ * QF_RESOURCES_V3: 资源广场 —— 1:1 复刻清风社区
+ *
+ * 结构完全对齐 AppStoreTab：顶栏 → 横滑 tab → 上传入口 → 排序栏 → 白底行列表
+ * 保留：分类拉取 / 排序 / 分页 / 类型配色 / 预览图
  */
 @Composable
 fun ResourcesTab(nav: NavController) {
-    val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    var items by remember { mutableStateOf<List<ResourceOut>>(emptyList()) }
-    var cats by remember { mutableStateOf<List<String>>(emptyList()) }
+    val listState = rememberLazyListState()
+    var res by remember { mutableStateOf<List<ResourceOut>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var keyword by remember { mutableStateOf("") }
-    var activeCat by remember { mutableStateOf("") }
-    var sort by remember { mutableStateOf("new") }
-    var searchOpen by remember { mutableStateOf(false) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var hasMore by remember { mutableStateOf(true) }
+    var page by remember { mutableIntStateOf(1) }
+    var catIdx by remember { mutableIntStateOf(0) }
+    var sortIdx by remember { mutableIntStateOf(0) }
+    var cats by remember { mutableStateOf(listOf("全部")) }
+    val sorts = listOf("最新", "最热", "下载最多")
+    val pageSize = 20
 
-    suspend fun load() {
-        loading = true
-        when (val r = safeCall {
-            Repo.api.resources(q = keyword, category = activeCat, sort = sort)
-        }) {
-            is ApiResult.Ok -> items = r.data.items
-            is ApiResult.Err -> snackbar.showSnackbar(r.message)
-        }
-        loading = false
-    }
-
+    // 分类从后端拉
     LaunchedEffect(Unit) {
         when (val r = safeCall { Repo.api.resCategories() }) {
-            is ApiResult.Ok -> cats = r.data.items
+            is ApiResult.Ok -> {
+                val names = r.data.items.filter { it.isNotBlank() }
+                cats = listOf("全部") + names
+            }
             is ApiResult.Err -> {}
         }
     }
-    LaunchedEffect(keyword, activeCat, sort) { load() }
+
+    suspend fun load(reset: Boolean) {
+        if (reset) { page = 1; hasMore = true; loading = true }
+        val cat = if (catIdx == 0) "" else cats.getOrNull(catIdx) ?: ""
+        val sort = when (sortIdx) { 1 -> "hot"; 2 -> "download"; else -> "new" }
+        when (val r = safeCall {
+            Repo.api.resources(category = cat, sort = sort, page = page, size = pageSize)
+        }) {
+            is ApiResult.Ok -> {
+                // PAGEFIX_V2: 空页返回时立即停止，避免转圈卡死
+                if (r.data.items.isEmpty()) { hasMore = false; loadingMore = false; loading = false; if (reset) res = emptyList(); return }
+                res = if (reset) r.data.items else res + r.data.items
+                hasMore = r.data.items.size >= pageSize
+                if (!reset) page++
+            }
+            is ApiResult.Err -> snackbar.showSnackbar(r.message)
+        }
+        loading = false
+        loadingMore = false
+    }
+
+    // TAB_REFRESH: 全站下拉刷新触发重新加载
+    LaunchedEffect(GlobalRefresh.tick) {
+        if (GlobalRefresh.tick > 0) {
+            GlobalRefresh.begin()
+            try { load(true) } finally { GlobalRefresh.end() }
+        }
+    }
+    LaunchedEffect(catIdx, sortIdx) { load(true) }
+
+    /* PAGEFIX_V2: shouldLoadMore 已被 snapshotFlow 取代 */
+    // PAGEFIX_V2: 用 snapshotFlow 持续监听滚动位置，避免只触发一次
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            (total > 0) to (last >= total - 4)
+        }.collect { (hasItems, nearEnd) ->
+            if (hasItems && nearEnd && hasMore && !loading && !loadingMore) {
+                loadingMore = true
+                load(false)
+            }
+        }
+    }
 
     Scaffold(
+        containerColor = QfSpec.PAGE_BG,
         snackbarHost = { SnackbarHost(snackbar) },
-        floatingActionButton = {
-            SmallFloatingActionButton(
-                onClick = { nav.navigate("resource_upload") },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = Color.White,
-                shape = CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(2.dp),
-            ) {
-                Icon(Icons.Filled.Add, "上传资源", modifier = Modifier.size(22.dp))
-            }
-        },
-    ) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            // ===== 顶部：标题 + 搜索 =====
+    ) { inner ->
+        Column(Modifier.fillMaxSize().padding(inner)) {
+            QfTopBar(
+                brand = "资源",
+                onSearchClick = { nav.navigate("resource_search") },
+            )
+            QfTabBar(
+                tabs = cats,
+                selectedIndex = catIdx,
+                onSelect = { catIdx = it },
+            )
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(QfSpec.DIVIDER))
+
+            // 上传入口
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "资源",
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    letterSpacing = (-0.4).sp,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "${items.size} 个",
-                    fontSize = 10.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
-                // 我的上传
-                Row(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                    "我的资源",
+                    fontSize = 12.5.sp,
+                    color = QfSpec.BRAND,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
                         .clickable { nav.navigate("resource_mine") }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+                // DL_ENTRY_V339: 下载管理入口（从侧边栏移到这里）
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable { nav.navigate("downloads") }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.FileDownload,
+                        contentDescription = null,
+                        tint = QfSpec.BRAND,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("下载管理", fontSize = 12.5.sp, color = QfSpec.BRAND)
+                }
+                Spacer(Modifier.weight(1f))
+                Row(
+                    Modifier.clip(RoundedCornerShape(14.dp))
+                        .background(QfSpec.BRAND)
+                        .clickable { nav.navigate("resource_upload") }
                         .padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        Icons.Filled.Upload, null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(13.dp),
+                        Icons.Filled.Add, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(14.dp),
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(3.dp))
                     Text(
-                        "我的",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.primary,
+                        "上传资源", fontSize = 11.5.sp, color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
 
-            // ===== 搜索框 =====
+            // 排序栏
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp)
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(19.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 13.dp),
+                Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
             ) {
-                Icon(
-                    Icons.Filled.Search, "搜索",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(Modifier.width(7.dp))
-                androidx.compose.foundation.text.BasicTextField(
-                    value = keyword,
-                    onValueChange = { keyword = it },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    textStyle = androidx.compose.ui.text.TextStyle(
-                        fontSize = 13.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-                    decorationBox = { inner ->
-                        if (keyword.isEmpty()) {
-                            Text(
-                                "搜索资源名称 / 简介",
-                                fontSize = 13.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        inner()
-                    },
-                )
-                if (keyword.isNotEmpty()) {
-                    Icon(
-                        Icons.Filled.Close, "清空",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp).clickable { keyword = "" },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(9.dp))
-
-            // ===== 分类横条 =====
-            LazyRow(
-                Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                item {
-                    CatChip("全部", activeCat.isEmpty()) { activeCat = "" }
-                }
-                items(cats) { c ->
-                    CatChip(c, activeCat == c) { activeCat = if (activeCat == c) "" else c }
-                }
-            }
-
-            Spacer(Modifier.height(7.dp))
-
-            // ===== 排序条 =====
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                listOf(
-                    "new" to "最新",
-                    "hot" to "最热",
-                    "download" to "下载最多",
-                ).forEach { (k, label) ->
-                    val on = sort == k
-                    Text(
-                        label,
-                        fontSize = if (on) 13.sp else 12.5.sp,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                        color = if (on) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.clickable { sort = k },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            // ===== 列表 =====
-            if (loading && items.isEmpty()) {
-                SkeletonPostList(4)
-            } else if (items.isEmpty()) {
-                IconEmptyState(
-                    icon = if (keyword.isNotBlank()) Icons.Filled.Search else Icons.Filled.FolderOpen,
-                    title = if (keyword.isNotBlank()) "没有找到相关资源" else "还没有资源",
-                    desc = if (keyword.isNotBlank()) "换个关键词试试" else "分享你的第一个资源",
-                    actionText = if (keyword.isNotBlank()) null else "上传资源",
-                    onAction = if (keyword.isNotBlank()) null else ({ nav.navigate("resource_upload") }),
-                )
-            } else {
-                val ls = rememberLazyListState()
-                LazyColumn(state = ls, modifier = Modifier.fillMaxSize()) {
-                    items(items, key = { it.id }) { r ->
-                        EntranceAnimation(key = r.id, offsetY = -16) {
-                            ResourceCard(r) { nav.navigate("resource_detail/" + r.id) }
-                        }
+                sorts.forEachIndexed { i, s ->
+                    val sel = i == sortIdx
+                    Box(
+                        Modifier.clip(RoundedCornerShape(7.dp))
+                            .background(if (sel) QfSpec.BRAND_LIGHT else Color.Transparent)
+                            .clickable { sortIdx = i }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            s,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) QfSpec.BRAND_DARK else QfSpec.TEXT_HINT,
+                        )
                     }
-                    item { Spacer(Modifier.height(80.dp)) }
+                    if (i != sorts.lastIndex) Spacer(Modifier.width(4.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(QfSpec.DIVIDER))
+
+            when {
+                loading && res.isEmpty() -> {
+                    Column(Modifier.fillMaxSize()) {
+                        repeat(8) { QfSkeletonRow(it) }
+                    }
+                }
+                res.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无内容", fontSize = 13.sp, color = QfSpec.TEXT_HINT)
+                    }
+                }
+                else -> {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(res, key = { _, r -> r.id }) { i, r ->
+                            Box(qfEnterModifier(i)) {
+                                QfResRow(r) { nav.navigate("resource_detail/" + r.id) }
+                            }
+                        }
+                        if (loadingMore) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = QfSpec.BRAND,
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(12.dp)) }  /* PAGEFIX_V2 */
+                    }
                 }
             }
         }
-    }
-}
-
-/** 分类胶囊 */
-@Composable
-private fun CatChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(
-                if (selected) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.surface
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 6.dp),
-    ) {
-        Text(
-            label,
-            fontSize = 12.sp,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
     }
 }
 
 /**
- * 资源卡片：左侧封面 + 右侧信息（与应用页统一的紧凑布局）
- * 圆角 10dp，符合 StarFree 源码 20rpx 规格
+ * 资源行 —— 复刻 item_app_row.xml 的骨架
+ * 56dp 图标（用类型首字 + 类型色）→ 名称 14sp bold + 类型 chip → 简介 12sp
+ * → 下载按钮 30dp
  */
 @Composable
-fun ResourceCard(r: ResourceOut, onClick: () -> Unit) {
-    Card(
-        Modifier.fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .pressScale(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp),
-        elevation = CardDefaults.cardElevation(0.dp),
-    ) {
-        Row(Modifier.padding(11.dp), verticalAlignment = Alignment.Top) {
-            // 封面
+private fun QfResRow(r: ResourceOut, onClick: () -> Unit) {
+    val (label, color, _) = resTypeStyle(r.resType)
+    val src = remember { MutableInteractionSource() }
+    val pressMod = qfPressModifier(src)
+
+    Column(Modifier.fillMaxWidth().background(QfSpec.PAGE_BG)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(pressMod)
+                .clickable(interactionSource = src, indication = null, onClick = onClick)
+                .padding(horizontal = QfSpec.ROW_PAD_H.dp, vertical = QfSpec.ROW_PAD_V.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
-                Modifier.size(58.dp).clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                Modifier
+                    .size(QfSpec.ICON_ROW.dp)
+                    .clip(RoundedCornerShape(QfSpec.ICON_ROW_RADIUS.dp))
+                    .background(color.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (r.cover.isBlank()) {
-                    Text(
-                        r.name.take(1),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else {
+                if (r.cover.isNotBlank()) {
                     AsyncImage(
                         model = ApiClient.absUrl(r.cover),
-                        contentDescription = r.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
+                } else {
+                    // PLACEHOLDER_V1: 渐变底上用白色图标
+                    KindPlaceholderFill(PhKind.RESOURCE, tintOverride = Color.White)
                 }
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(QfSpec.ICON_TEXT_GAP.dp))
             Column(Modifier.weight(1f)) {
-                // 名称 + 付费标记
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         r.name,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = QfSpec.NAME_SP.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = QfSpec.TEXT_PRIMARY,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (r.isPaid) {
-                        Spacer(Modifier.width(5.dp))
-                        Box(
-                            Modifier.clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFFF9800).copy(alpha = 0.14f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                "${r.price}币",
-                                fontSize = 9.sp,
-                                color = Color(0xFFF57C00),
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    } else {
-                        Spacer(Modifier.width(5.dp))
-                        Box(
-                            Modifier.clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                "免费",
-                                fontSize = 9.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
+                    Spacer(Modifier.width(6.dp))
+                    QfCategoryChip(label, color)
                 }
-                // 简介
-                if (r.summary.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
+                if (r.description.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        r.summary,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                // 底部：上传者 + 数据
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // 上传者头像（小圆）
-                    Box(
-                        Modifier.size(15.dp).clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (r.avatar.isBlank()) {
-                            Text(
-                                (r.uploaderName.ifBlank { "?" }).take(1),
-                                fontSize = 8.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            AsyncImage(
-                                model = ApiClient.absUrl(r.avatar),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(15.dp).clip(CircleShape),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        r.uploaderName.ifBlank { "匿名" },
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        r.description,
+                        fontSize = QfSpec.DESC_SP.sp,
+                        color = QfSpec.TEXT_HINT,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Icon(
-                        Icons.Filled.Download, null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.size(11.dp),
-                    )
-                    Spacer(Modifier.width(2.dp))
-                    Text(
-                        "${r.downloadCount}",
-                        fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (r.category.isNotBlank()) {
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            "#${r.category}",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
-                        )
-                    }
                 }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    fmtSizeBytes(r.fileSize),
+                    fontSize = 11.sp,
+                    color = QfSpec.TEXT_HINT,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .height(QfSpec.BTN_H.dp)
+                    .clip(RoundedCornerShape(QfSpec.BTN_RADIUS.dp))
+                    .background(QfSpec.BTN_BG)
+                    .padding(horizontal = QfSpec.BTN_PAD_H.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "查看",
+                    fontSize = QfSpec.BTN_SP.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = QfSpec.BTN_TEXT,
+                )
             }
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(start = QfSpec.DIVIDER_INDENT.dp, end = QfSpec.ROW_PAD_H.dp)
+                .height(1.dp)
+                .background(Color(0x0F000000)),
+        )
     }
+}
+
+/** 资源类型配色（保留原有逻辑） */
+private fun resTypeStyle(t: String): Triple<String, Color, Color> = when (t.lowercase()) {
+    "zip", "rar", "7z" -> Triple("压缩包", Color(0xFF34C759), Color(0xFFECFDF5))
+    "apk" -> Triple("安装包", Color(0xFF34C759), Color(0xFFE4F7EE))
+    "pdf", "doc", "docx", "txt" -> Triple("文档", Color(0xFFF59E0B), Color(0xFFFFFBEB))
+    "mp4", "mkv", "avi" -> Triple("视频", Color(0xFFEF4444), Color(0xFFFEF2F2))
+    "mp3", "wav", "flac" -> Triple("音频", Color(0xFF06B6D4), Color(0xFFECFEFF))
+    "link" -> Triple("外链", Color(0xFF3B82F6), Color(0xFFEFF6FF))
+    else -> Triple("文件", Color(0xFF6B7280), Color(0xFFF9FAFB))
+}
+
+private fun fmtSizeBytes(b: Long): String = when {
+    b <= 0 -> "未知大小"
+    b < 1024 -> "$b B"
+    b < 1048576 -> String.format("%.1f KB", b / 1024.0)
+    b < 1073741824 -> String.format("%.1f MB", b / 1048576.0)
+    else -> String.format("%.2f GB", b / 1073741824.0)
 }

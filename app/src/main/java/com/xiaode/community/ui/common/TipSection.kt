@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.common
 
+import com.xiaode.community.ui.common.wpCardBg
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +85,7 @@ fun TipSection(
                             Modifier.size(if (i == 0) 30.dp else 24.dp)
                                 .offset(x = (-i * 6).dp)
                                 .clip(CircleShape)
-                                .background(Color.White)
+                                .background(wpCardBg())
                                 .border(if (i == 0) 2.dp else 1.dp, GOLD, CircleShape)
                         ) {
                             if (u.avatar.isNotBlank()) {

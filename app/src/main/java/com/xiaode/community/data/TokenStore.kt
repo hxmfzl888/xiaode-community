@@ -59,9 +59,26 @@ class TokenStore(context: Context) {
         get() = sp.getBoolean("nav_bar_capsule", true)
         set(v) = sp.edit().putBoolean("nav_bar_capsule", v).apply()
 
+    /** FONT_LANG_V1: 字体族 key（serif / sans / mono / cursive / handwriting） */
+    var fontFamily: String
+        get() = sp.getString("font_family", "serif") ?: "serif"
+        set(v) = sp.edit().putString("font_family", v).apply()
+
+    /** FONT_LANG_V1: 界面语言（zh-CN / zh-TW / en / ja / es） */
+    var appLang: String
+        get() = sp.getString("app_lang", "zh-CN") ?: "zh-CN"
+        set(v) = sp.edit().putString("app_lang", v).apply()
+
     fun isLoggedIn(): Boolean = !token.isNullOrEmpty()
 
     fun clear() {
-        sp.edit().remove("token").remove("current_user").apply()
+        // FULL_LOGOUT_V340: 必须把多账号列表一起清掉，
+        // 否则下次进来 account_list 还在，能自动切回旧账号，
+        // 表现就是「退出登录没反应」。
+        sp.edit()
+            .remove("token")
+            .remove("current_user")
+            .remove("account_list")
+            .apply()
     }
 }

@@ -12,6 +12,7 @@ from ..schemas import (
 )
 from ..deps import get_current_user
 from ..levels import level_for_exp, level_effect, exp_for_level, can_send_video
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 from .task_router import grant_exp
 
 router = APIRouter(prefix="/api/chat", tags=["聊天"])
@@ -35,7 +36,7 @@ def _uout(u: User, viewer: User, db: Session) -> UserLevelOut:
         elif f2 and f2.status == "pending":
             st = "incoming"
     return UserLevelOut(
-        id=u.id, uid=(u.uid or ""), username=u.username, nickname=u.nickname or "", avatar=u.avatar or "",
+        id=u.id, uid=(u.uid or ""), username=u.username, nickname=u.nickname or "", avatar=pub_avatar(u),
         exp=u.exp or 0, level=lv, level_effect=level_effect(lv),
         name_color=getattr(u, "name_color", "") or "",
         text_effect=getattr(u, "text_effect", "") or "",
@@ -122,7 +123,7 @@ def friend_requests(db: Session = Depends(get_db), current: User = Depends(get_c
         lv = level_for_exp(u.exp or 0)
         out.append(FriendReqOut(
             id=f.id, user_id=u.id, username=u.username, nickname=u.nickname or "",
-            avatar=u.avatar or "", level=lv, level_effect=level_effect(lv),
+            avatar=pub_avatar(u), level=lv, level_effect=level_effect(lv),
             message="请求加你为好友", created_at=f.created_at))
     return out
 
@@ -170,7 +171,7 @@ def list_friends(db: Session = Depends(get_db), current: User = Depends(get_curr
                           ChatMessage.is_read == False).count())  # noqa: E712
         out.append(FriendOut(
             id=u.id, username=u.username, nickname=u.nickname or "",
-            avatar=u.avatar or "", level=lv, level_effect=level_effect(lv), unread=unread))
+            avatar=pub_avatar(u), level=lv, level_effect=level_effect(lv), unread=unread))
     return out
 
 
@@ -256,7 +257,7 @@ def get_messages(peer_id: int, limit: int = Query(100, ge=1, le=300),
             is_recalled=bool(m.is_recalled), created_at=m.created_at,
             sender_name=(su.nickname or su.username) if su else "",
             sender_username=(su.username or "") if su else "",
-            sender_avatar=(su.avatar or "") if su else "",
+            sender_avatar=pub_avatar(su),
             sender_level=lv, sender_effect=level_effect(lv),
             sender_name_color=(getattr(su, "name_color", "") or "") if su else "",
             sender_text_effect=(getattr(su, "text_effect", "") or "") if su else "",
@@ -286,7 +287,7 @@ def conversations(db: Session = Depends(get_db), current: User = Depends(get_cur
                           ChatMessage.is_read == False).count())  # noqa: E712
         out.append(ChatConvOut(
             peer_id=u.id, peer_username=u.username, peer_nickname=u.nickname or "",
-            peer_avatar=u.avatar or "", peer_level=lv, peer_effect=level_effect(lv),
+            peer_avatar=pub_avatar(u), peer_level=lv, peer_effect=level_effect(lv),
             last_kind=m.kind, last_content=m.content, last_at=m.created_at, unread=unread))
     out.sort(key=lambda c: (c.last_at is not None, c.last_at), reverse=True)
     return out

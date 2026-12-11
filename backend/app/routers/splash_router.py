@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import SplashAd, User
 from ..deps import get_current_admin
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 router = APIRouter(prefix="/api/splash", tags=["开屏广告"])
 
@@ -98,6 +99,12 @@ async def admin_upload(file: UploadFile = File(...), db: Session = Depends(get_d
     data = await file.read()
     if len(data) > 8 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="图片不能超过 8MB")
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    _new_data, _new_ext = compress_image(data, ext.lstrip("."))
+    if _new_ext and ("." + _new_ext) != ext:
+        name = datetime.now().strftime("%Y%m%d%H%M%S_") + str(os.urandom(4).hex()) + "." + _new_ext
+        path = os.path.join(UPLOAD_DIR, name)
+    data = _new_data
     with open(path, "wb") as f:
         f.write(data)
     try:

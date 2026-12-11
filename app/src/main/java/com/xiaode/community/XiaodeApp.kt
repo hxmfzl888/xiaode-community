@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.decode.GifDecoder
+import coil.decode.ImageDecoderDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.xiaode.community.data.ApiClient
@@ -45,8 +47,17 @@ class XiaodeApp : Application(), ImageLoaderFactory {
             })
             .build()
 
+        // BG_GIF_V1: GIF 动图解码（背景特效需要）
+        // Android 9+ 用 ImageDecoderDecoder（更快、支持更多格式），低版本回退 GifDecoder
+        val useImageDecoder =
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P
+
         return ImageLoader.Builder(this)
             .okHttpClient(client)
+            .components {
+                if (useImageDecoder) add(ImageDecoderDecoder.Factory())
+                add(GifDecoder.Factory())
+            }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.25)

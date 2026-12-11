@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -44,6 +46,7 @@
                 <data android:scheme="xiaode" android:host="auth" />
             </intent-filter>
         </activity>
+        <!-- QQ_LOGIN_RM_V1: QQ 登录已移除 -->
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -54,5 +57,18 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-    </application>
+            <!-- AGG_LOGIN_V1: 聚合登录（QQ / GitHub）回跳 -->
+        <activity
+            android:name=".ui.auth.AggAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.XiaodeCommunity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="xiaode" android:host="agg" />
+            </intent-filter>
+        </activity>
+</application>
 </manifest>

@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import User, ChatBlacklist, ChatPin
 from ..deps import get_current_user
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/chat", tags=["聊天扩展"])
 
@@ -19,7 +20,7 @@ def list_blacklist(db: Session = Depends(get_db), current: User = Depends(get_cu
         u = db.query(User).filter(User.id == r.target_id).first()
         if u:
             out.append({"id": u.id, "username": u.username, "nickname": u.nickname or "",
-                        "avatar": u.avatar or ""})
+                        "avatar": pub_avatar(u)})
     return out
 
 

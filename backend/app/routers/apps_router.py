@@ -14,6 +14,9 @@ from ..database import get_db
 from ..models import User, AppItem, AppComment, AppPurchase, AppTip, BalanceLog
 from ..deps import get_current_user, get_current_admin, get_current_user_optional
 from ..schemas import AppCreateIn, AppOut, AppCommentIn, AppCommentOut, AppTipIn, AppTipSummary, AppPurchaseOut
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
+from ..sec_hardening import validate_image, safe_filename  # SEC_UPLOAD_V1
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 router = APIRouter(prefix="/api/apps", tags=["应用商店"])
 
@@ -46,13 +49,20 @@ def _is_vip(u):
 
 
 def _save_image(file, folder, sub, max_bytes):
-    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
-    if ext not in ALLOWED_IMG_EXT:
-        raise HTTPException(status_code=400, detail="只支持 jpg/png/gif/webp/bmp 图片")
+    # SEC_UPLOAD_V1: 读取全部内容后按二进制头校验，完全丢弃原文件名
     data = file.file.read()
     if len(data) > max_bytes:
         raise HTTPException(status_code=400, detail="图片过大，最大 %d MB" % (max_bytes // 1024 // 1024))
-    name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
+    if len(data) < 16:
+        raise HTTPException(status_code=400, detail="文件内容为空或过小")
+    try:
+        real_ext = validate_image(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, real_ext = compress_image(data, real_ext)
+    # 安全文件名：时间戳 + UUID + 真实后缀，杜绝路径穿越
+    name = safe_filename(real_ext)
     with open(os.path.join(folder, name), "wb") as f:
         f.write(data)
     return "/uploads/%s/%s" % (sub, name)
@@ -214,14 +224,19 @@ def upload_apk(file: UploadFile = File(...), db: Session = Depends(get_db),
                current: User = Depends(get_current_user)):
     if not _is_vip(current):
         raise HTTPException(status_code=403, detail="上传安装包到服务器需要开通大会员")
-    fname = file.filename or "app.apk"
-    ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else "apk"
-    if ext not in ("apk", "aab", "zip", "xapk"):
-        raise HTTPException(status_code=400, detail="只支持 apk/aab/zip/xapk 文件")
+    # SEC_APK_V1: 二进制头校验 + 安全重命名（丢弃原文件名防路径穿越）
     data = file.file.read()
     if len(data) > MAX_APK_BYTES:
         raise HTTPException(status_code=400, detail="安装包过大，最大 500MB")
-    name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
+    if len(data) < 22:
+        raise HTTPException(status_code=400, detail="文件内容为空或过小")
+    try:
+        from ..sec_hardening import validate_archive, safe_filename as _sf
+        real_ext = validate_archive(data, allowed=("zip", "rar", "7z"))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail="不是有效的安装包（%s）" % str(e))
+    # 保留用户声明的语义后缀（apk/xapk 都是 zip），但文件名完全重写
+    name = _sf("apk" if real_ext == "zip" else real_ext)
     with open(os.path.join(APP_FILE_DIR, name), "wb") as f:
         f.write(data)
     info = _parse_apk_info(os.path.join(APP_FILE_DIR, name))
@@ -261,7 +276,7 @@ def app_comments(app_id: int, db: Session = Depends(get_db)):
         u = db.query(User).filter(User.id == c.user_id).first()
         out.append({"id": c.id, "app_id": c.app_id, "user_id": c.user_id,
                     "nickname": (u.nickname or u.username) if u else "",
-                    "avatar": u.avatar if u else "", "content": c.content or "",
+                    "avatar": pub_avatar(u), "content": c.content or "",
                     "rating": c.rating or 5, "created_at": c.created_at})
     return out
 

@@ -4,8 +4,9 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from ..database import get_db
-from ..models import User, Channel, ChannelMember
+from ..models import User, Channel, ChannelMember, Moment
 from ..deps import get_current_user, get_current_admin, get_current_user_optional
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/channels", tags=["频道"])
 
@@ -26,6 +27,9 @@ def _c_out(c: Channel, db: Session, uid: Optional[int]):
         "owner_username": owner.username if owner else "",
         "status": c.status or "pending",
         "member_count": c.member_count or 0,
+        "post_count": (db.query(Moment)
+                       .filter(Moment.channel_id == c.id, Moment.status == "approved")
+                       .count()),
         "joined": joined,
         "created_at": c.created_at.isoformat() if c.created_at else "",
     }
@@ -126,6 +130,7 @@ import os
 import uuid
 from datetime import datetime
 from fastapi import UploadFile, File
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 _BASE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CH_DIR = os.path.join(_BASE, "uploads", "channels")
@@ -148,6 +153,8 @@ def upload_channel_avatar(cid: int, file: UploadFile = File(...),
     data = file.file.read()
     if len(data) > 10 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="图片过大，最大 10MB")
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, ext = compress_image(data, ext)
     name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
     with open(os.path.join(_CH_DIR, name), "wb") as f:
         f.write(data)
@@ -186,7 +193,7 @@ def search_channel_moments(cid: int, q: str = Query("", max_length=60),
             "user_id": m.user_id,
             "nickname": (u.nickname or u.username) if u else "",
             "username": u.username if u else "",
-            "avatar": u.avatar if u else "",
+            "avatar": pub_avatar(u),
             "comment_count": 0, "like_count": like_cnt, "liked": liked,
             "level": getattr(u, "level", 1) if u else 1,
             "level_effect": getattr(u, "level_effect", "normal") if u else "normal",

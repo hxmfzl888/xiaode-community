@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,19 +92,37 @@ fun LazyListScope.CommentSection(
     myId: Int = 0,
     enabled: Boolean = true,
     title: String = "全部评论",
+    onInputClick: (() -> Unit)? = null,
 ) {
     // ---------- 输入卡 ----------
     item(key = "cmt_input") {
         Spacer(Modifier.height(12.dp))
-        CommentInputCard(
-            text = inputText,
-            onTextChange = onInputChange,
-            showRating = showRating,
-            rating = rating,
-            onRatingChange = onRatingChange,
-            onSubmit = onSubmit,
-            enabled = enabled,
-        )
+        if (onInputClick != null) {
+            // CMT_CLICK_MODE: 点击唤起独立弹窗
+            Box(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(androidx.compose.ui.graphics.Color(0xFFF7F8FA))
+                    .clickable { onInputClick() }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                androidx.compose.material3.Text(
+                    "说说你的想法",
+                    fontSize = 13.5.sp,
+                    color = androidx.compose.ui.graphics.Color(0xFF9CA3AF),
+                )
+            }
+        } else {
+            CommentInputCard(
+                text = inputText,
+                onTextChange = onInputChange,
+                showRating = showRating,
+                rating = rating,
+                onRatingChange = onRatingChange,
+                onSubmit = onSubmit,
+                enabled = enabled,
+            )
+        }
     }
 
     // ---------- 标题 ----------
@@ -167,7 +188,7 @@ private fun CommentInputCard(
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(10.dp)) {   // INPUT_SLIM_V1
             Text(
                 if (showRating) "写下你的评价" else "说点什么",
                 fontWeight = FontWeight.Bold,
@@ -184,17 +205,39 @@ private fun CommentInputCard(
 
             // ---- 气泡输入框 + 发送按钮 ----
             Row(verticalAlignment = Alignment.Bottom) {
+                // LIQUID_GLASS_COMMENT: 液态玻璃质感输入框
                 Box(
                     Modifier
                         .weight(1f)
+                        .shadow(
+                            elevation = 3.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            ambientColor = Color(0xFF6C5CE7).copy(alpha = 0.16f),
+                            spotColor = Color(0xFF6C5CE7).copy(alpha = 0.2f),
+                        )
                         .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                        .background(Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            )
+                        ))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.75f),
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.12f),
+                                )
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     if (text.isEmpty()) {
                         Text(
                             if (showRating) "说说你的使用体验…" else "友善的评论更容易被看到…",
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         )
                     }
@@ -202,13 +245,13 @@ private fun CommentInputCard(
                         value = text,
                         onValueChange = { if (it.length <= 500) onTextChange(it) },
                         textStyle = androidx.compose.ui.text.TextStyle(
-                            fontSize = 13.5.sp,
+                            fontSize = 12.sp,   // INPUT_SLIM_V2
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         cursorBrush = Brush.verticalGradient(
                             listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
                         ),
-                        maxLines = 5,
+                        maxLines = 3,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         modifier = Modifier.fillMaxWidth(),
                     )

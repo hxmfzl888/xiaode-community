@@ -3,6 +3,7 @@
 from datetime import datetime
 from typing import Optional, List
 
+import json
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -42,7 +43,16 @@ class TokenOut(BaseModel):
 class UserOut(BaseModel):
     id: int
     # UID_V1: 8 位对外唯一 ID
-    uid: str = ""
+    # UID_FIX: models.py 里 uid 是 nullable=True，库里可能存 NULL。
+    # uid 写死 str 时，遇到 None 会触发 Pydantic string_type 校验错误，
+    # 使整个 /api/admin/users 响应 500 -> 后台用户管理永远卡在「加载中」。
+    uid: Optional[str] = ""
+
+    @field_validator("uid", "avatar", "email", "name_color", "text_effect", mode="before")
+    @classmethod
+    def _none_to_empty(cls, v):
+        """脏数据兜底：数据库里的 NULL 归一成空串，避免整个列表挂掉"""
+        return "" if v is None else v
     username: str
     nickname: str
     avatar: str = ""
@@ -76,6 +86,10 @@ class UserOut(BaseModel):
     page_bg: str = ""
     chat_bubble: str = ""
     bio: str = ""
+    # IP_REGION_V1: 归属地（隐藏时输出「未知」）
+    ip_region: str = "未知"
+    # IP_REGION_V1: 个人开关状态（1=已隐藏）
+    ip_hidden: int = 0
     created_at: datetime
 
     class Config:
@@ -105,26 +119,55 @@ class ProfileUpdateIn(BaseModel):
 
 # ---------- 朋友圈 ----------
 class MomentCreateIn(BaseModel):
-    title: str = Field("", max_length=100)
-    content: str = Field("", max_length=6000)
+    title: str = Field("", description="标题，超长自动截断")  # RELAX_V1: 不再 422
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _title_cut(cls, v):
+        return (str(v or ""))[:100]
+    content: str = Field("", max_length=100000)  # RELAX_V1: 代码文件帖可能整份放入
     images: List[str] = Field(default_factory=list, description="图片 URL 列表，最多 3 张")
     videos: List[str] = Field(default_factory=list, description="视频 URL 列表")
     channel_id: int = 0
     lang: str = Field("", max_length=16, description="代码块语言；空=普通文字")
     allow_download: bool = Field(False, description="图片是否允许下载，默认不可下载")
-    tags: List[str] = Field(default_factory=list, description="分类标签，最多3个（教程/求助/分享/讨论）")
+    tags: Optional[List[str]] = Field(default_factory=list, description="标签，自由输入，最多5个")  # RELAX_V1: 允许 null
 
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _tags_none_to_list(cls, v):
+        if v is None:
+            return []
+        return v
+    # IP_REGION_V1: 本条帖子是否隐藏归属地（发帖页可单条关闭）
+    hide_ip: bool = Field(False, description="隐藏本条帖子的 IP 归属地")
+    # CODE_FILE_V1: 上传的代码文件（可选，空=纯粘贴代码）
+    code_file_url: str = Field("", max_length=255, description="代码文件访问地址")
+    code_file_name: str = Field("", max_length=120, description="代码文件原始名")
+    code_file_size: int = Field(0, description="代码文件大小（字节）")  # RELAX_V1: 去掉 ge=0，负数归零
+
+    @field_validator("code_file_size", mode="before")
+    @classmethod
+    def _size_non_negative(cls, v):
+        try:
+            v = int(v or 0)
+        except Exception:
+            return 0
+        return v if v > 0 else 0
     @field_validator("tags")
     @classmethod
-    def _check_tags(cls, v):
-        allow = ("教程", "求助", "分享", "讨论")
+    def _clean_tags(cls, v):
+        # TAG_FREE_V2: 允许自由标签
         out = []
         for t in (v or []):
-            t = (t or "").strip()
-            if t in allow and t not in out:
+            t = (t or "").strip().replace(",", "").replace(" ", "").strip("#")
+            if not t:
+                continue
+            t = t[:20]
+            if t not in out:
                 out.append(t)
-        if len(out) > 3:
-            out = out[:3]
+            if len(out) >= 5:
+                break
         return out
 
     @field_validator("images")
@@ -157,6 +200,33 @@ class CommentOut(BaseModel):
     level: int = 1
     level_effect: str = "normal"
     is_vip: bool = False
+    # FRAME_WIRE_V2: 评论者佩戴的头像框
+    frame_image: str = ""
+
+    # CMT_MEDAL: 评论展示身份V / 科技勋章 / 称呼
+    role_tag: str = ""
+    medals: List[str] = []
+    honor: str = ""
+    # CMT_IMG_V2: 评论图片
+    images: List[str] = []
+    # IP_REGION_V1: 评论归属地
+    ip_region: str = "未知"
+
+    @field_validator("images", mode="before")
+    @classmethod
+    def _parse_images(cls, v):
+        """DB 里存的是 JSON 字符串，转成 list；兼容 content 里内嵌 URL 的旧数据"""
+        if isinstance(v, list):
+            return v
+        if not v:
+            return []
+        if isinstance(v, str):
+            try:
+                r = json.loads(v)
+                return r if isinstance(r, list) else []
+            except Exception:
+                return []
+        return []
 
     class Config:
         from_attributes = True
@@ -169,18 +239,17 @@ CommentTreeOut.model_rebuild()
 
 
 class CommentCreateIn(BaseModel):
-    content: str = Field(..., min_length=1, max_length=2000)
+    content: str = Field("", max_length=2000)  # CMT_IMG_V2: 允许纯图片（content 可空）
     parent_id: Optional[int] = None
     reply_to_id: Optional[int] = None
     lang: str = Field("", max_length=16, description="代码块语言；空=普通文字")
+    images: List[str] = Field(default_factory=list, description="CMT_IMG_V2: 图片 URL 列表")
 
     @field_validator("content")
     @classmethod
     def _strip(cls, v):
-        v = v.strip()
-        if not v:
-            raise ValueError("评论内容不能为空")
-        return v
+        # CMT_IMG_V2: 内容可为空（纯图片评论），空值校验交给路由层
+        return (v or "").strip()
 
 
 class MomentOut(BaseModel):
@@ -206,10 +275,23 @@ class MomentOut(BaseModel):
     lang: str = ""
     allow_download: bool = False
     is_vip: bool = False
+    # FRAME_WIRE_V1: 作者佩戴的头像框图片地址（空=没戴框）
+    frame_image: str = ""
     tags: List[str] = []
     # FAV_VIEW_V1: 浏览量 + 当前用户是否已收藏
     view_count: int = 0
     favorited: bool = False
+    # IP_REGION_V1: 发帖归属地（如「湖南」/「未知」）
+    ip_region: str = "未知"
+    # CODE_FILE_V1: 代码文件帖（空=纯粘贴代码的老帖子）
+    code_file_url: str = ""
+    code_file_name: str = ""
+    code_file_size: int = 0
+    role_tag: str = ""
+    medals: list[str] = []
+    honor: str = ""
+    # FRAME_WIRE_V2: 该用户佩戴的头像框
+    frame_image: str = ""
 
 
 class MomentDetailOut(MomentOut):
@@ -610,6 +692,16 @@ class SocialUserOut(BaseModel):
     app_count: int = 0
     page_bg: str = ""
     bio: str = ""
+    role_tag: str = ""
+    medals: list[str] = []
+    honor: str = ""
+    # FRAME_WIRE: 佩戴的头像框图片
+    frame_image: str = ""
+    # IP_REGION_V1: 归属地（隐藏时「未知」）
+    ip_region: str = "未知"
+    # TAG_REVIEW_V1: 个性标签 + 审核状态
+    customize: str = ""
+    customize_status: str = "ok"
 
 
 class CardUserOut(BaseModel):
@@ -621,6 +713,9 @@ class CardUserOut(BaseModel):
     level_effect: str = "normal"
     is_vip: bool = False
     followed: bool = False
+    role_tag: str = ""
+    medals: list[str] = []
+    honor: str = ""
 
 
 class PrivateMsgIn(BaseModel):
@@ -634,6 +729,8 @@ class PrivateMsgOut(BaseModel):
     content: str = ""
     is_read: bool = False
     created_at: datetime
+    msg_type: str = "text"
+    packet_id: int = 0
 
 
 class PrivateConvOut(BaseModel):
@@ -690,3 +787,39 @@ class AppPurchaseOut(BaseModel):
     ok: bool = True
     balance: float = 0.0
     message: str = ""
+
+
+# ================= POLL_V1 =================
+class PollOptionIn(BaseModel):
+    text: str = ""
+
+
+class PollCreateIn(BaseModel):
+    question: str = ""
+    options: List[PollOptionIn] = []
+    end_at: Optional[datetime] = None
+
+
+class PollOptionOut(BaseModel):
+    id: int
+    text: str
+    votes: int = 0
+    percent: float = 0.0
+    my_vote: bool = False
+
+
+class PollOut(BaseModel):
+    id: int
+    moment_id: int
+    question: str
+    multi: bool = False
+    end_at: Optional[datetime] = None
+    ended: bool = False
+    total_votes: int = 0
+    options: List[PollOptionOut] = []
+    my_option_id: Optional[int] = None
+    can_vote: bool = True
+
+
+class PollVoteIn(BaseModel):
+    option_id: int

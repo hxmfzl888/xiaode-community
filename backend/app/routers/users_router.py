@@ -6,7 +6,7 @@ import uuid
 from PIL import Image
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status, Request, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -14,11 +14,13 @@ from ..database import get_db
 from ..models import User
 from ..schemas import (UserOut, ProfileUpdateIn, ChangePasswordIn,
                        ChangeUsernameIn, ChangeEmailIn, ChatSettingIn)
+from ..security import check_name_or_ban
 from ..deps import get_current_user
 from ..auth import hash_password, verify_password
 from ..models import EmailCode
 from datetime import datetime, timedelta
 from ..routers.auth_router import _check_code
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 router = APIRouter(prefix="/api/users", tags=["用户"])
 
@@ -34,7 +36,7 @@ os.makedirs(IMAGE_DIR, exist_ok=True)
 ALLOWED_EXT = {"jpg", "jpeg", "png", "gif", "webp", "bmp"}
 MAX_AVATAR_BYTES = 10 * 1024 * 1024   # 头像最大 10MB(超过2MB自动压缩)
 MAX_IMAGE_BYTES = 20 * 1024 * 1024    # 动态图/日记图最大 20MB(超过2MB自动压缩)
-MAX_VIDEO_BYTES = 10 * 1024 * 1024    # 日记视频最大 10MB
+MAX_VIDEO_BYTES = 100 * 1024 * 1024   # VIDEO_100M: 动态视频最大 100MB
 
 VIDEO_DIR = os.path.join(UPLOAD_DIR, "videos")
 os.makedirs(VIDEO_DIR, exist_ok=True)
@@ -90,8 +92,8 @@ def _save_upload(file: UploadFile, folder: str, sub: str, max_bytes: int) -> str
             detail="图片过大，最大 %d MB" % (max_bytes // 1024 // 1024),
         )
 
-    # >2MB 自动压缩
-    data, ext = _compress_image(data, ext)
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, ext = compress_image(data, ext)
     name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
     path = os.path.join(folder, name)
     with open(path, "wb") as f:
@@ -102,8 +104,68 @@ def _save_upload(file: UploadFile, folder: str, sub: str, max_bytes: int) -> str
 
 
 @router.get("/me", response_model=UserOut, summary="获取个人资料")
-def get_profile(current: User = Depends(get_current_user)):
+def get_profile(request: Request, db: Session = Depends(get_db),
+                current: User = Depends(get_current_user)):
+    # IP_REGION_V2: 每次访问顺带更新归属地（写完不变的原则只针对帖子，个人资料取最近一次）
+    try:
+        from ..ip_region import get_request_region, UNKNOWN
+        r = get_request_region(request)
+        if r and r != UNKNOWN and r != (current.ip_region or ""):
+            current.ip_region = r
+            db.commit()
+            db.refresh(current)
+    except Exception:
+        pass
     return current
+
+
+# IP_ROUTE_FIX_V1: 客户端实际调用 /api/users/me/ip/*，
+# 与 /api/auth/me/ip/* 等价（两套前缀都保留，避免旧版客户端 404）
+@router.get("/me/ip", summary="获取我的 IP 归属地")
+def get_my_ip(current: User = Depends(get_current_user)):
+    hidden = int(getattr(current, "ip_hidden", 0) or 0) == 1
+    return {
+        "ok": True,
+        "ip_region": "未知" if hidden else ((current.ip_region or "").strip() or "未知"),
+        "ip_hidden": 1 if hidden else 0,
+    }
+
+
+@router.post("/me/ip/refresh", summary="刷新我的 IP 归属地")
+def refresh_my_ip(request: Request, db: Session = Depends(get_db),
+                  current: User = Depends(get_current_user)):
+    """IP_REFRESH_V1: 手动刷新归属地"""
+    region = "未知"
+    try:
+        from ..ip_region import get_request_region, UNKNOWN
+        region = get_request_region(request) or UNKNOWN
+        if region and region != UNKNOWN:
+            current.ip_region = region
+            db.commit()
+            db.refresh(current)
+    except Exception:
+        region = "未知"
+    hidden = int(getattr(current, "ip_hidden", 0) or 0) == 1
+    return {
+        "ok": True,
+        "ip_region": "未知" if hidden else ((current.ip_region or "").strip() or "未知"),
+        "ip_hidden": 1 if hidden else 0,
+    }
+
+
+@router.post("/me/ip/toggle", summary="开关我的 IP 归属地显示")
+def toggle_my_ip(hidden: int = Query(0, ge=0, le=1),
+                 db: Session = Depends(get_db),
+                 current: User = Depends(get_current_user)):
+    """IP_TOGGLE_V1: hidden=1 隐藏"""
+    current.ip_hidden = 1 if hidden else 0
+    db.commit()
+    db.refresh(current)
+    return {
+        "ok": True,
+        "ip_hidden": int(current.ip_hidden or 0),
+        "ip_region": "未知" if current.ip_hidden else ((current.ip_region or "").strip() or "未知"),
+    }
 
 
 @router.put("/me", response_model=UserOut, summary="修改个人资料（昵称）")
@@ -112,7 +174,9 @@ def update_profile(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    if data.nickname is not None and data.nickname != "":
+    # NICK_BAN_V1: 昵称命中违规词 -> 封 3 天，并拒绝本次修改
+    if data.nickname is not None and data.nickname.strip() != "":
+        check_name_or_ban(db, current, data.nickname)
         current.nickname = data.nickname
     if data.bio is not None:
         current.bio = data.bio.strip()[:80]
@@ -129,6 +193,9 @@ def upload_avatar(
 ):
     url = _save_upload(file, AVATAR_DIR, "avatars", MAX_AVATAR_BYTES)
     current.avatar = url
+    # AVATAR_REVIEW_V1: 静默审核——自己立即看得到，别人要等审核通过
+    current.avatar_status = "pending"
+    current.avatar_review_reason = ""
     db.commit()
     db.refresh(current)
     return current

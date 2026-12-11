@@ -7,10 +7,41 @@ from sqlalchemy import or_, and_, func
 
 from ..database import get_db
 from ..models import User, Follow, PrivateMessage, Moment, AppItem, Report, Notification, ResourceItem
+# RED_PACKET_V1
 from ..schemas import SocialUserOut, CardUserOut, PrivateMsgIn, PrivateMsgOut, PrivateConvOut
 from ..deps import get_current_user, get_current_user_optional
 from ..levels import level_for_exp, level_effect
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 router = APIRouter(prefix="/api/social", tags=["社交"])
+
+
+
+# FRAME_WIRE_V2: 取用户佩戴的头像框图片
+_FRAME_CACHE = {}
+
+
+def _frame_image_of(user) -> str:
+    if user is None:
+        return ""
+    fid = int(getattr(user, "wearing_frame_id", 0) or 0)
+    if fid <= 0:
+        return ""
+    if fid in _FRAME_CACHE:
+        return _FRAME_CACHE[fid]
+    try:
+        from ..models import AvatarFrame
+        from ..database import SessionLocal
+        db2 = SessionLocal()
+        try:
+            fr = db2.query(AvatarFrame).filter(AvatarFrame.id == fid).first()
+            img = (fr.image or "") if fr else ""
+        finally:
+            db2.close()
+        _FRAME_CACHE[fid] = img
+        return img
+    except Exception:
+        return ""
+
 
 
 def _notify(db: Session, user_id: int, actor_id: int, ntype: str, content: str = ""):
@@ -23,9 +54,12 @@ def _card(u: User, followed: bool) -> CardUserOut:
     lv = level_for_exp(u.exp or 0)
     return CardUserOut(
         id=u.id, username=u.username, nickname=u.nickname or "",
-        avatar=u.avatar or "", level=lv, level_effect=level_effect(lv),
+        avatar=pub_avatar(u), level=lv, level_effect=level_effect(lv),
         is_vip=bool(u.vip_expire and u.vip_expire > __import__("datetime").datetime.utcnow()),
         followed=followed,
+        role_tag=(getattr(u, "role_tag", "") or ""),
+        medals=[x for x in (getattr(u, "wearing_medals", "") or "").split(",") if x][:4],
+        honor=((getattr(u, "honor", "") or "") if getattr(u, "honor_status", "none") == "approved" else ""),
     )
 
 
@@ -86,12 +120,23 @@ def user_profile(user_id: int, db: Session = Depends(get_db), current: User = De
     import datetime as _dt
     is_vip = bool(u.vip_expire and u.vip_expire > _dt.datetime.utcnow())
     return SocialUserOut(
-        id=u.id, uid=(u.uid or ""), username=u.username, nickname=u.nickname or "", avatar=u.avatar or "",
+        id=u.id, uid=(u.uid or ""), username=u.username, nickname=u.nickname or "", avatar=pub_avatar(u),
         exp=u.exp or 0, level=lv, level_effect=level_effect(lv), is_vip=is_vip,
+        frame_image=_frame_image_of(u),
         follower_count=follower_count, following_count=following_count,
         followed=followed, is_self=(u.id == current.id),
         moment_count=moment_count, app_count=app_count,
-        page_bg=(u.page_bg or ""), bio=(u.bio or ""),
+        page_bg=((u.page_bg or "") if (u.page_bg_status or "none") == "approved" else ""),
+        page_bg_status=(u.page_bg_status or "none"),
+        customize=(getattr(u, "customize", "") or ""),
+        customize_status=(getattr(u, "customize_status", "ok") or "ok"),
+        role_tag=(getattr(u, "role_tag", "") or ""),
+        medals=[x for x in (getattr(u, "wearing_medals", "") or "").split(",") if x][:4],
+        honor=((getattr(u, "honor", "") or "") if getattr(u, "honor_status", "none") == "approved" else ""),
+        bio=(u.bio or ""),
+        # IP_REGION_V1: 归属地；用户开了隐藏开关则「未知」
+        ip_region=("未知" if int(getattr(u, "ip_hidden", 0) or 0) == 1
+                   else ((getattr(u, "ip_region", "") or "").strip() or "未知")),
     )
 
 
@@ -159,7 +204,7 @@ def send_pm(user_id: int, data: PrivateMsgIn, db: Session = Depends(get_db), cur
             raise HTTPException(status_code=403, detail="对方还未关注你，最多只能发送 1 条私信")
     msg = PrivateMessage(sender_id=current.id, receiver_id=user_id, content=data.content, is_read=False)
     db.add(msg); db.commit(); db.refresh(msg)
-    return PrivateMsgOut(id=msg.id, sender_id=msg.sender_id, receiver_id=msg.receiver_id, content=msg.content, is_read=msg.is_read, created_at=msg.created_at)
+    return PrivateMsgOut(id=msg.id, sender_id=msg.sender_id, receiver_id=msg.receiver_id, content=msg.content, msg_type=getattr(msg, "msg_type", "text"), packet_id=getattr(msg, "packet_id", 0), is_read=msg.is_read, created_at=msg.created_at)
 
 @router.get("/pm/conversations", response_model=List[PrivateConvOut], summary="私信会话列表")
 def pm_conversations(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
@@ -188,7 +233,16 @@ def pm_history(user_id: int, db: Session = Depends(get_db), current: User = Depe
         if m.receiver_id == current.id and not m.is_read:
             m.is_read = True
     db.commit()
-    return [PrivateMsgOut(id=m.id, sender_id=m.sender_id, receiver_id=m.receiver_id, content=m.content, is_read=m.is_read, created_at=m.created_at) for m in msgs]
+    return [PrivateMsgOut(id=m.id, sender_id=m.sender_id, receiver_id=m.receiver_id, content=m.content, msg_type=getattr(m, "msg_type", "text"), packet_id=getattr(m, "packet_id", 0), is_read=m.is_read, created_at=m.created_at) for m in msgs]
+
+@router.post("/pm/read_all", summary="私信一键全部已读")
+def pm_read_all(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
+    n = (db.query(PrivateMessage)
+         .filter(PrivateMessage.receiver_id == current.id,
+                 PrivateMessage.is_read == False)  # noqa: E712
+         .update({PrivateMessage.is_read: True}, synchronize_session=False))
+    db.commit()
+    return {"ok": True, "count": int(n or 0)}
 
 @router.get("/pm/unread/count", summary="私信未读总数")
 def pm_unread(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
@@ -199,7 +253,7 @@ def pm_unread(db: Session = Depends(get_db), current: User = Depends(get_current
 @router.post("/report", summary="举报内容（帖子/应用/频道/评论/用户）")
 def submit_report(data: dict, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     ttype = (data.get("target_type") or "moment").strip()
-    if ttype not in ("moment", "app", "channel", "comment", "user"):
+    if ttype not in ("moment", "app", "channel", "comment", "user", "resource"):
         raise HTTPException(status_code=400, detail="举报类型无效")
     tid = int(data.get("target_id") or 0)
     if tid <= 0:
@@ -222,3 +276,44 @@ def submit_report(data: dict, db: Session = Depends(get_db), current: User = Dep
 def report_reasons():
     return ["色情低俗", "广告垃圾", "违法违规", "人身攻击", "诈骗信息", "侵权抄袭", "其他"]
 
+# ==================== 个性标签 ====================
+@router.post("/customize", summary="设置个性标签（先显示，后台审核）")
+def set_customize(data: dict, db: Session = Depends(get_db),
+                  current: User = Depends(get_current_user)):
+    """TAG_REVIEW_V1: 提交后立即生效显示，同时标记为待审核。
+
+    - 命中硬性违禁词 → 直接拒绝提交
+    - 其他情况 → 立即显示 + 进入审核队列
+    - 审核员判定违规 → 清空标签并通知
+    """
+    txt = str(data.get("customize", "") or "").strip()
+    if len(txt) > 8:
+        raise HTTPException(status_code=400, detail="个性标签最多 8 个字")
+    # 硬性违禁词：直接拒绝
+    bad = ["广告", "色情", "赌博", "诈骗", "代刷", "外挂", "刷单", "博彩"]
+    for b in bad:
+        if b in txt:
+            raise HTTPException(status_code=400, detail="个性标签包含违规内容，请修改")
+
+    current.customize = txt
+    current.pending_customize = txt
+    current.customize_status = "pending" if txt else "ok"
+    db.commit()
+    return {
+        "ok": True,
+        "customize": txt,
+        "status": current.customize_status,
+        "tip": "标签已生效，审核通过后会正式保留" if txt else "已清空标签",
+    }
+
+
+@router.get("/customize/status", summary="查询个性标签审核状态")
+def customize_status(db: Session = Depends(get_db),
+                     current: User = Depends(get_current_user)):
+    """TAG_REVIEW_V1: 查询自己的标签审核状态"""
+    return {
+        "ok": True,
+        "customize": current.customize or "",
+        "pending": getattr(current, "pending_customize", "") or "",
+        "status": getattr(current, "customize_status", "ok") or "ok",
+    }

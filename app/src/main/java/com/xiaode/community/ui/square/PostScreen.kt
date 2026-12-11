@@ -1,5 +1,7 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.xiaode.community.ui.square
 
+import com.xiaode.community.ui.common.QfToast
 import android.net.Uri
 import android.text.Spannable
 import android.text.SpannableString
@@ -14,6 +16,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import com.xiaode.community.ui.common.PollEditor  // POLL_EDIT_V1
+import com.xiaode.community.ui.common.PollDraft
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +45,7 @@ import coil.compose.AsyncImage
 import com.xiaode.community.XiaodeApp
 import com.xiaode.community.data.*
 import com.xiaode.community.ui.common.CODE_LANGS
+import com.xiaode.community.ui.common.ProgressRequestBody
 import com.xiaode.community.ui.common.RichEditField
 import com.xiaode.community.ui.common.RichFormat
 import com.xiaode.community.ui.common.clickableNoRipple
@@ -59,7 +65,7 @@ val POST_TAGS = listOf("教程", "求助", "分享", "讨论")
 
 /** 颜色选择（VIP 专属） */
 private val COLOR_CHOICES: List<Pair<String, Color>> = listOf(
-    "红" to Color(0xFFF44336),
+    "红" to Color(0xFFEF4444),
     "蓝" to Color(0xFF2196F3),
     "绿" to Color(0xFF4CAF50),
     "橙" to Color(0xFFFF9800),
@@ -74,6 +80,8 @@ data class PostUiState(
     val uploading: Boolean = false,
     val submitting: Boolean = false,
     val toast: String? = null,
+    // LOCAL_SHOW_V1: 发布成功后返回的新帖（供本地插入）
+    val localCreated: com.xiaode.community.data.MomentOut? = null,
 )
 
 class PostViewModel : ViewModel() {
@@ -101,22 +109,77 @@ class PostViewModel : ViewModel() {
         }
     }
 
-    /** 上传单个本地文件（图片或视频），返回远端 URL；失败返回 null */
-    suspend fun upload(uri: Uri, isVideo: Boolean): String? {
-        return try {
-            val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-            val ext = if (isVideo) "mp4" else "jpg"
-            val tmp = File(ctx.cacheDir, "up_${System.currentTimeMillis()}.$ext")
-            tmp.writeBytes(bytes)
-            val mime = if (isVideo) "video/mp4" else "image/jpeg"
-            val part = MultipartBody.Part.createFormData(
-                "file", tmp.name,
-                tmp.asRequestBody(mime.toMediaTypeOrNull()),
-            )
-            val url = api.uploadImage(part).url
+    /**
+     * VIDEO_UPLOAD_V2: 上传本地文件
+     *  - 视频 → /api/users/videos（后端专门接口，100MB 上限）
+     *  - 图片 → /api/users/images
+     *  - 带进度回调，失败抛异常（不再静默返回 null）
+     */
+    suspend fun upload(
+        uri: Uri,
+        isVideo: Boolean,
+        onProgress: (Float) -> Unit = {},
+    ): String? {
+        // 1) 取文件名 + 真实扩展名 + MIME
+        var displayName = if (isVideo) "video.mp4" else "image.jpg"
+        var mime = if (isVideo) "video/mp4" else "image/jpeg"
+        try {
+            ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (ni >= 0 && c.moveToFirst()) {
+                    c.getString(ni)?.let { if (it.isNotBlank()) displayName = it }
+                }
+            }
+            ctx.contentResolver.getType(uri)?.let { mime = it }
+        } catch (_: Throwable) {}
+
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+            .ifBlank { if (isVideo) "mp4" else "jpg" }
+
+        // 2) 拷到缓存（ContentResolver 的流不能用于进度统计）
+        val tmp = File(ctx.cacheDir, "up_${System.currentTimeMillis()}.$ext")
+        try {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output ->
+                    val buf = ByteArray(256 * 1024)
+                    var read: Int
+                    while (input.read(buf).also { read = it } > 0) {
+                        output.write(buf, 0, read)
+                    }
+                }
+            } ?: throw IllegalStateException("无法读取所选文件")
+        } catch (e: Throwable) {
             tmp.delete()
-            url
-        } catch (e: Exception) { null }
+            throw IllegalStateException("读取文件失败：${e.message}")
+        }
+
+        if (tmp.length() <= 0L) {
+            tmp.delete()
+            throw IllegalStateException("文件为空")
+        }
+
+        // 3) 上传（带进度）
+        try {
+            val mimePart = (if (mime.isBlank()) "application/octet-stream" else mime).toMediaTypeOrNull()
+            val progressBody = ProgressRequestBody(tmp, mimePart, onProgress)
+            val part = MultipartBody.Part.createFormData("file", displayName, progressBody)
+            val res = if (isVideo) api.uploadVideo(part) else api.uploadImage(part)
+            onProgress(1f)
+            return res.url
+        } catch (e: retrofit2.HttpException) {
+            val detail = try {
+                e.response()?.errorBody()?.string().orEmpty()
+            } catch (_: Throwable) { "" }
+            val msg = Regex("\"detail\"\\s*:\\s*\"([^\"]*)\"").find(detail)?.groupValues?.get(1)
+                ?: "HTTP ${e.code()}"
+            throw IllegalStateException(if (isVideo) "视频上传失败：$msg" else "图片上传失败：$msg")
+        } catch (e: java.net.SocketTimeoutException) {
+            throw IllegalStateException("上传超时，请检查网络或换小一点的视频")
+        } catch (e: Throwable) {
+            throw IllegalStateException("上传失败：${e.message ?: e::class.simpleName}")
+        } finally {
+            tmp.delete()
+        }
     }
 
     fun submit(
@@ -128,6 +191,13 @@ class PostViewModel : ViewModel() {
         tags: List<String>,
         allowDownload: Boolean = false,
         lang: String = "",
+        pollQuestion: String = "",
+        pollOptions: List<String> = emptyList(),
+        hideIp: Boolean = false,
+        // CODE_FILE_V1: 上传的代码文件（空 = 纯粘贴代码，走老流程）
+        codeFileUrl: String = "",
+        codeFileName: String = "",
+        codeFileSize: Int = 0,
         onDone: () -> Unit,
     ) {
         viewModelScope.launch {
@@ -136,15 +206,47 @@ class PostViewModel : ViewModel() {
                 val body = MomentCreateIn(
                     title = title, content = content, images = images, videos = videos,
                     channelId = channelId, tags = tags, lang = lang, allowDownload = allowDownload,
+                    hideIp = hideIp,
+                    codeFileUrl = codeFileUrl,
+                    codeFileName = codeFileName,
+                    codeFileSize = codeFileSize,
                 )
                 when (val r = safeCall { api.createMoment(body) }) {
                     is ApiResult.Ok -> {
-                        _ui.value = _ui.value.copy(submitting = false, toast = "发布成功，等待审核后展示")
+                        // LOCAL_SHOW_V1: 存入桥接，广场页回来时立即显示
+                        com.xiaode.community.data.PendingPost.put(r.data)
+                        // POLL_CREATE_AFTER: 若填写了投票，紧接着创建
+                        if (pollQuestion.isNotBlank() && pollOptions.size >= 2) {
+                            try {
+                                val endAt = java.text.SimpleDateFormat(
+                                    "yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US
+                                ).format(java.util.Date(System.currentTimeMillis() + 3L * 24 * 3600 * 1000))
+                                safeCall {
+                                    api.createPoll(
+                                        r.data.id,
+                                        com.xiaode.community.data.PollCreateIn(
+                                            question = pollQuestion,
+                                            options = pollOptions.map {
+                                                com.xiaode.community.data.PollOptionIn(it)
+                                            },
+                                            endAt = endAt,
+                                        ),
+                                    )
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        QfToast.ok("发布成功，审核中")
+                        _ui.value = _ui.value.copy(
+                            submitting = false,
+                            toast = "",
+                        )
                         onDone()
                         return@launch
                     }
                     is ApiResult.Err -> {
-                        _ui.value = _ui.value.copy(submitting = false, toast = r.message)
+                        QfToast.fail("发布失败", r.message)
+                        _ui.value = _ui.value.copy(submitting = false, toast = "")
                         return@launch
                     }
                     else -> {}
@@ -171,21 +273,28 @@ class PostViewModel : ViewModel() {
 @Composable
 fun PostScreen(nav: NavController, channelId: Int = 0) {
     val vm: PostViewModel = viewModel()
+    var pollDraft by remember { mutableStateOf(PollDraft()) }  // POLL_EDIT_V1
     // 进入页面时复位提交状态，避免上一次异常导致按钮永远点不动
     LaunchedEffect(Unit) { vm.resetSubmitting() }
     val ui by vm.ui.collectAsState()
     val snackbar = remember { SnackbarHostState() }
+    // VIDEO_UPLOAD_V3: 上传进度与状态
+    var uploadProgress by remember { mutableStateOf(-1f) }
+    var uploadLabel by remember { mutableStateOf("") }
     val ctx = LocalContext.current
 
     // 富文本正文：EditText 是唯一真源，这里镜像一份用于提交
     var richText by remember { mutableStateOf<Spannable>(SpannableString("")) }
     var editor by remember { mutableStateOf<EditText?>(null) }
     var codeText by remember { mutableStateOf("") }
+    var codeFilePreview by remember { mutableStateOf("") }  // FILE_ONLY_V1
 
     var title by remember { mutableStateOf("") }
     val uploadedImages = remember { mutableStateListOf<String>() }
     val uploadedVideos = remember { mutableStateListOf<String>() }
     var allowDownload by remember { mutableStateOf(false) }
+    // IP_REGION_V1: 本条帖子是否隐藏归属地
+    var hideIp by remember { mutableStateOf(false) }
     val uploading = remember { mutableStateOf(false) }
     var selChannel by remember { mutableStateOf(channelId) }
     var chanMenu by remember { mutableStateOf(false) }
@@ -193,9 +302,13 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
     // 文字 / 代码
     var isCode by remember { mutableStateOf(false) }
     var codeLang by remember { mutableStateOf("js") }
+    // CODE_FILE_V1: 上传的代码文件（空 = 纯粘贴，原流程完全不受影响）
+    var cfUrl by remember { mutableStateOf("") }
+    var cfName by remember { mutableStateOf("") }
+    var cfSize by remember { mutableIntStateOf(0) }
+    var cfUploading by remember { mutableStateOf(false) }
     var langMenu by remember { mutableStateOf(false) }
-    // 标签（最多 3）
-    val selectedTags = remember { mutableStateListOf<String>() }
+    // TAG_INLINE_V2: 标签只存在正文里，不再有独立 state
     // 颜色弹层
     var colorMenu by remember { mutableStateOf(false) }
     var showEmojiPanel by remember { mutableStateOf(false) }
@@ -216,19 +329,111 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
     ) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val canAdd = vm.maxImages - uploadedImages.size
-        viewModelScopeUpload(vm, uris.take(canAdd), false, uploadedImages)
+        uploading.value = true; uploadProgress = 0f; uploadLabel = "图片上传中"
+        viewModelScopeUpload(
+            vm, uris.take(canAdd), false, uploadedImages,
+            onProgress = { uploadProgress = it },
+            onError = { msg -> uploading.value = false; uploadProgress = -1f
+                kotlinx.coroutines.MainScope().launch { snackbar.showSnackbar(msg) } },
+            onDone = { uploading.value = false; uploadProgress = -1f },
+        )
     }
 
     val videoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        viewModelScopeUpload(vm, listOf(uri), true, uploadedVideos)
+        uploading.value = true; uploadProgress = 0f; uploadLabel = "视频上传中"
+        viewModelScopeUpload(
+            vm, listOf(uri), true, uploadedVideos,
+            onProgress = { uploadProgress = it },
+            onError = { msg -> uploading.value = false; uploadProgress = -1f
+                kotlinx.coroutines.MainScope().launch { snackbar.showSnackbar(msg) } },
+            onDone = { uploading.value = false; uploadProgress = -1f },
+        )
     }
 
+    // CODE_FILE_V1: 选择并上传代码文件（仅代码模式可见）
+    val codeFilePicker = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        cfUploading = true
+        kotlinx.coroutines.MainScope().launch {
+            try {
+                // 解析文件名
+                var name: String = "code.txt"
+                try {
+                    ctx.contentResolver.query(uri, null, null, null, null)?.use { cur ->
+                        val i = cur.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && cur.moveToFirst()) {
+                            name = cur.getString(i) ?: "code.txt"
+                        }
+                    }
+                } catch (_: Throwable) {}
+                val ext: String = name.substringAfterLast('.').lowercase()
+                val allow = setOf(
+                    "html", "htm", "css", "js", "mjs", "ts", "jsx", "tsx",
+                    "json", "xml", "svg", "md", "txt",
+                    "py", "java", "kt", "c", "cpp", "h", "hpp", "cs", "go", "rs", "rb",
+                    "sql", "vue", "yml", "yaml", "ini", "toml", "lua"
+                )
+                if (ext !in allow) {
+                    snackbar.showSnackbar("不支持的文件类型，仅支持代码/文本文件")
+                    cfUploading = false
+                    return@launch
+                }
+                val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null || bytes.isEmpty()) {
+                    snackbar.showSnackbar("文件为空或无法读取")
+                    cfUploading = false
+                    return@launch
+                }
+                if (bytes.size > 2 * 1024 * 1024) {
+                    snackbar.showSnackbar("文件过大，最大支持 2MB")
+                    cfUploading = false
+                    return@launch
+                }
+                val part = okhttp3.MultipartBody.Part.createFormData(
+                    "file", name,
+                    okhttp3.RequestBody.create("text/plain".toMediaTypeOrNull(), bytes)
+                )
+                when (val r = safeCall { Repo.api.uploadCodeFile(part) }) {
+                    is ApiResult.Ok -> {
+                        cfUrl = r.data.url
+                        cfName = r.data.name.ifBlank { name }
+                        cfSize = r.data.size
+                        // FILE_ONLY_V1: 上传文件后不再把全文填进编辑框，
+                        //   编辑框保持空白，只显示文件名卡片，避免"上传后又粘贴成文字"
+                        val text = runCatching { bytes.toString(charset("UTF-8")) }
+                            .getOrElse { bytes.toString(charset("GBK")) }
+                        codeText = ""
+                        codeFilePreview = text
+                        val langMap = mapOf(
+                            "html" to "html", "htm" to "html",
+                            "css" to "css", "js" to "js", "mjs" to "js",
+                            "py" to "py", "java" to "java", "kt" to "kt",
+                            "json" to "json", "xml" to "xml", "md" to "md",
+                        )
+                        langMap[ext]?.let { codeLang = it }
+                        snackbar.showSnackbar("已上传：${cfName}")
+                    }
+                    is ApiResult.Err -> snackbar.showSnackbar("上传失败：" + r.message)
+                    else -> {}
+                }
+            } catch (e: Throwable) {
+                snackbar.showSnackbar("上传失败：" + (e.message ?: "未知错误"))
+            } finally {
+                cfUploading = false
+            }
+        }
+    }
     // 提交用的最终正文：文字模式序列化为标记，代码模式原样
     // 提交时实时从编辑器读取最新内容（setSpan 不会触发 TextWatcher，richText 镜像会滞后）
     fun buildFinalContent(): String {
+        // CODE_FILE_NOBODY_V1: 上传过代码文件时，正文留空
+        //   文件本身已单独上传，详情页用 CodeFileCard 显示，不再把全文塞进正文
+        if (isCode && cfUrl.isNotBlank()) return ""
         if (isCode) return codeText
         val live = editor?.text
         return if (live is Spanned) RichFormat.toMarkup(live) else RichFormat.toMarkup(richText)
@@ -239,7 +444,7 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
             when {
                 ui.submitting -> false
                 uploadedImages.isNotEmpty() || uploadedVideos.isNotEmpty() -> true
-                isCode -> codeText.isNotBlank()
+                isCode -> codeText.isNotBlank() || cfUrl.isNotBlank()
                 else -> richText.isNotBlank() || (editor?.text?.isNotBlank() == true)
             }
         }
@@ -249,7 +454,16 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(if (selChannel > 0) "发到频道" else "发帖", fontWeight = FontWeight.Bold) },
+                title = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            if (selChannel > 0) "发到频道" else "发帖",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.Filled.Close, "取消", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -264,25 +478,42 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                                 uploadedVideos.isNotEmpty()
                             ) {
                                 vm.submit(
-                                    title.trim(), finalContent, uploadedImages, uploadedVideos,
-                                    selChannel, selectedTags.toList(), allowDownload,
-                                    if (isCode) codeLang else "",
-                                ) { nav.popBackStack() }
+                                    title = title.trim(),
+                                    content = finalContent,
+                                    images = uploadedImages,
+                                    videos = uploadedVideos,
+                                    channelId = selChannel,
+                                    tags = parseTagsFromText(finalContent),
+                                    allowDownload = allowDownload,
+                                    // IP_REGION_V1: 本条帖子隐藏归属地
+                                    hideIp = hideIp,
+                                    lang = if (isCode) codeLang else "",
+                                    // CODE_FILE_V1: 上传过文件才有值
+                                    codeFileUrl = if (isCode) cfUrl else "",
+                                    codeFileName = if (isCode) cfName else "",
+                                    codeFileSize = if (isCode) cfSize else 0,
+                                    // POLL_CREATE_AFTER
+                                    pollQuestion = if (pollDraft.valid) pollDraft.question.trim() else "",
+                                    pollOptions = if (pollDraft.valid)
+                                        pollDraft.options.filter { it.isNotBlank() } else emptyList(),
+                                    onDone = { nav.popBackStack() },
+                                )
                             }
                         },
                         enabled = canSubmit,
                         shape = RoundedCornerShape(50),
-                        // STARFREE_POST: 主色实心胶囊按钮
+                        // POST_UI_V3: 渐变实心胶囊按钮
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = Color.White,
-                            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.32f),
-                            disabledContentColor = Color.White.copy(alpha = 0.85f),
+                            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                            disabledContentColor = Color.White.copy(alpha = 0.8f),
                         ),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                        elevation = ButtonDefaults.buttonElevation(0.dp),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 9.dp),
+                        elevation = ButtonDefaults.buttonElevation(2.dp, 2.dp, 0.dp),
+                        modifier = Modifier.padding(end = 6.dp),
                     ) {
-                        Text("发布", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("发布", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                     }
                 },
                 // STARFREE_POST: 白色顶栏 + 主色文字（替代原紫色）
@@ -292,22 +523,28 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                 ),
             )
         },
+        containerColor = Color(0xFFF5F6F8),
     ) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)
                 .pageFadeIn()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // 发布位置：广场 or 某频道
+            Spacer(Modifier.height(10.dp))
+            // UI_MERGE_V342: 发布位置卡片 —— 整块顶部圆角，下方接标题/正文
             Row(
                 Modifier
-            .pageFadeIn().fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Public, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("发布到", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.Public, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(8.dp))
+                Text("发布到", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.width(10.dp))
                 Box {
                     // STARFREE_POST: 主色胶囊
                     Row(
@@ -330,35 +567,100 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                     }
                 }
             }
-            // 标题
-            OutlinedTextField(
-                value = title,
-                onValueChange = { if (it.length <= 50) title = it },
-                placeholder = { Text("标题（至少3个字）") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent),
-                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface),
+            // UI_MERGE_V342: 标题与上方合并，不再单独成卡（去 Spacer + 去独立圆角）
+            com.xiaode.community.ui.common.QfGrowDivider(
+                Modifier.padding(horizontal = 14.dp),
             )
-            // 标签选择（固定 4 个，最多选 3）
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                Icon(Icons.Filled.LocalOffer, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                POST_TAGS.forEach { tag ->
-                    val on = selectedTags.contains(tag)
-                    FilterChip(
-                        selected = on,
-                        onClick = {
-                            if (on) selectedTags.remove(tag)
-                            else if (selectedTags.size >= 3) {
-                                android.widget.Toast.makeText(ctx, "最多选择 3 个标签", android.widget.Toast.LENGTH_SHORT).show()
-                            } else selectedTags.add(tag)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "标题",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.height(10.dp).width(1.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "一句话说清楚",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${title.length}/50",
+                        fontSize = 11.sp,
+                        color = if (title.length >= 50) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    )
+                }
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { if (it.length <= 50) title = it },
+                    placeholder = { Text("标题（至少3个字）", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                    ),
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                )
+            }
+            // TAG_INLINE_V2: 不再有独立标签框，只提供「#」符号插入按钮
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // # 插入按钮
+                Box(
+                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                        .clickable {
+                            val et = editor
+                            if (et != null) {
+                                val st = et.selectionStart.coerceAtLeast(0)
+                                val en = et.selectionEnd.coerceAtLeast(0)
+                                val a = minOf(st, en); val b = maxOf(st, en)
+                                et.text.replace(a, b, "#")
+                                et.setSelection(a + 1)
+                                richText = SpannableString(et.text)
+                            } else {
+                                richText = SpannableString(richText.toString() + "#")
+                            }
                         },
-                        shape = RoundedCornerShape(50),
-                        label = { Text(tag, fontSize = 12.sp) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("#", fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "点 # 插入标签符号，直接在正文里输入标签名",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                )
+                Spacer(Modifier.weight(1f))
+                // 从正文解析出的标签预览
+                val previewTags = remember(richText) { parseTagsFromText(richText.toString()) }
+                if (previewTags.isNotEmpty()) {
+                    Text(
+                        previewTags.take(3).joinToString(" ") { "#$it" },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
                     )
                 }
             }
@@ -451,26 +753,222 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                 Spacer(Modifier.height(4.dp))
             }
 
-            // 正文区
-            if (isCode) {
-                OutlinedTextField(
-                    value = codeText,
-                    onValueChange = { codeText = it },
-                    placeholder = { Text("在此粘贴代码…") },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp).padding(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent),
-                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-                )
-            } else {
-                RichEditField(
-                    initial = richText,
-                    onValueChange = { richText = it },
-                    onSelection = { _, _ -> },
-                    editorHolder = { editor = it },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                    hint = "这一刻的想法…",
-                    textSizeSp = 16f,
-                )
+            // UI_MERGE_V342: 正文与上方合并，用动效分割线隔开
+            com.xiaode.community.ui.common.QfGrowDivider(
+                Modifier.padding(horizontal = 14.dp),
+            )
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (isCode) "代码" else "正文",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.height(10.dp).width(1.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isCode) "支持语法高亮" else "这一刻的想法",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                if (isCode) {
+                    // CODE_FILE_UPLOAD_BTN_V1：上传代码文件按钮（新增，不影响下方粘贴）
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Surface(
+                            onClick = {
+                                if (!cfUploading) codeFilePicker.launch(arrayOf("*/*"))
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (cfUploading) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 1.6.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Add,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    if (cfUploading) "上传中…" else "上传代码文件",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                        if (cfUrl.isNotBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                cfName,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Surface(
+                                onClick = { cfUrl = ""; cfName = ""; cfSize = 0 },
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Close,
+                                    "移除文件",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(3.dp).size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                    // FILE_ONLY_V1: 有文件时显示文件卡片，否则显示代码编辑框
+                    if (cfUrl.isNotBlank()) {
+                        // ---- 文件卡片（上传后只显示这个，不显示代码全文）----
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(16.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("\uD83D\uDCC4", fontSize = 20.sp)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        cfName.ifBlank { "code.txt" },
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        (codeLang.uppercase().ifBlank { "CODE" }) + " · " +
+                                        (if (cfSize < 1024) "${cfSize} B"
+                                         else if (cfSize < 1048576) "${cfSize / 1024} KB"
+                                         else String.format("%.1f MB", cfSize / 1048576f)),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "发布后以文件卡片展示，支持在线预览 / 查看代码 / 下载",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                lineHeight = 16.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                "改用粘贴代码",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        cfUrl = ""; cfName = ""; cfSize = 0
+                                        codeFilePreview = ""
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = codeText,
+                            onValueChange = { codeText = it },
+                            placeholder = { Text("在此粘贴代码…", fontSize = 13.5.sp) },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 200.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                            ),
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 13.5.sp,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                lineHeight = 20.sp,
+                            ),
+                        )
+                    }
+                } else {
+                    RichEditField(
+                        initial = richText,
+                        onValueChange = { richText = it },
+                        onSelection = { _, _ -> },
+                        editorHolder = { editor = it },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
+                        hint = "这一刻的想法…",
+                        textSizeSp = 15.5f,
+                    )
+                }
+            }
+
+            // VIDEO_UPLOAD_V3: 上传进度条
+            if (uploading.value && uploadProgress >= 0f) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            uploadLabel, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "${(uploadProgress * 100).toInt()}%", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    LinearProgressIndicator(
+                        progress = { uploadProgress },
+                        modifier = Modifier.fillMaxWidth().height(5.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                    )
+                }
             }
 
             // 图片/视频预览
@@ -484,25 +982,40 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // 工具栏
-            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                MediaButton(
+            Spacer(Modifier.height(10.dp))
+            // POLL_EDIT_V1: 投票编辑器
+            PollEditor(draft = pollDraft, onChange = { pollDraft = it })
+            Spacer(Modifier.height(6.dp))
+            // POST_UI_V3: 媒体工具栏卡片
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 12.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                P3MediaBtn(
                     icon = Icons.Filled.Image,
-                    label = "图片 ${uploadedImages.size}/${vm.maxImages}",
+                    label = "图片",
+                    count = uploadedImages.size,
+                    max = vm.maxImages,
                     enabled = uploadedImages.size < vm.maxImages,
+                    modifier = Modifier.weight(1f),
                 ) {
                     imagePicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 }
-                Spacer(Modifier.width(20.dp))
-                MediaButton(
+                P3MediaBtn(
                     icon = Icons.Filled.Videocam,
-                    label = if (vm.maxVideos == 0) "视频（会员）" else "视频 ${uploadedVideos.size}/${vm.maxVideos}",
+                    label = if (vm.maxVideos == 0) "视频·会员" else "视频",
+                    count = uploadedVideos.size,
+                    max = vm.maxVideos,
                     enabled = vm.maxVideos > 0 && uploadedVideos.size < vm.maxVideos,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    if (vm.maxVideos == 0) return@MediaButton
+                    if (vm.maxVideos == 0) return@P3MediaBtn
                     videoPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                 }
             }
@@ -519,6 +1032,28 @@ fun PostScreen(nav: NavController, channelId: Int = 0) {
                     Spacer(Modifier.weight(1f))
                     Switch(checked = allowDownload, onCheckedChange = { allowDownload = it })
                 }
+            }
+            // IP_REGION_V1: 隐藏本条帖子的 IP 归属地
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.LocationOn, null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Column {
+                    Text("隐藏归属地", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "开启后本条帖子显示「未知」",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Switch(checked = hideIp, onCheckedChange = { hideIp = it })
             }
 
             if (uploading.value || ui.submitting) {
@@ -648,7 +1183,51 @@ private fun MediaThumb(url: String, isVideo: Boolean, onRemove: () -> Unit) {
             )
         }
         IconButton(onClick = onRemove, modifier = Modifier.align(Alignment.TopEnd)) {
-            Icon(Icons.Filled.Cancel, null, tint = Color(0xFFF44336), modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Cancel, null, tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** POST_UI_V3: 精致媒体按钮 */
+@Composable
+private fun P3MediaBtn(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    count: Int,
+    max: Int,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val active = enabled && max > 0
+    val bg = if (active)
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+    else
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    val fg = if (active)
+        MaterialTheme.colorScheme.primary
+    else
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+
+    Row(
+        modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(bg)
+            .clickable(enabled = active, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(7.dp))
+        Text(label, fontSize = 13.sp, color = fg, fontWeight = FontWeight.Medium)
+        if (max > 0) {
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "$count/$max",
+                fontSize = 11.sp,
+                color = fg.copy(alpha = 0.7f),
+            )
         }
     }
 }
@@ -680,11 +1259,34 @@ private fun viewModelScopeUpload(
     uris: List<Uri>,
     isVideo: Boolean,
     target: MutableList<String>,
+    onProgress: (Float) -> Unit = {},
+    onError: (String) -> Unit = {},
+    onDone: () -> Unit = {},
 ) {
+    // VIDEO_UPLOAD_V3: 逐个上传，带进度与错误回传
     kotlinx.coroutines.MainScope().launch {
-        uris.forEach { uri ->
-            val url = vm.upload(uri, isVideo)
-            if (url != null) target.add(url)
+        try {
+            uris.forEachIndexed { idx, uri ->
+                val base = idx.toFloat() / uris.size
+                val span = 1f / uris.size
+                try {
+                    val url = vm.upload(uri, isVideo) { p ->
+                        onProgress(base + p * span)
+                    }
+                    if (!url.isNullOrBlank()) {
+                        target.add(url)
+                    } else {
+                        onError(if (isVideo) "视频上传失败：服务器未返回地址" else "图片上传失败")
+                        return@launch
+                    }
+                } catch (e: Throwable) {
+                    onError(e.message ?: "上传失败")
+                    return@launch
+                }
+            }
+            onProgress(1f)
+        } finally {
+            onDone()
         }
     }
 }
@@ -736,4 +1338,22 @@ private fun effectiveRange(et: EditText?, sp: Spannable): Pair<Int, Int>? {
     val cached = com.xiaode.community.ui.common.LastSelection.range()
     if (cached != null && cached.second <= sp.length) return cached
     return null
+}
+
+/**
+ * TAG_INLINE_V2: 从正文里解析 #标签
+ * 规则：中文/字母/数字/下划线/短横线，1~20 字，纯数字不算（避免和 UID 混淆）
+ */
+fun parseTagsFromText(text: String): List<String> {
+    if (text.isBlank()) return emptyList()
+    val re = Regex("#([\\u4e00-\\u9fa5A-Za-z0-9_\\-]{1,20})")
+    val out = mutableListOf<String>()
+    for (m in re.findAll(text)) {
+        val t = m.groupValues[1]
+        if (t.isNotBlank() && !t.all { it.isDigit() } && !out.contains(t)) {
+            out.add(t)
+            if (out.size >= 5) break
+        }
+    }
+    return out
 }

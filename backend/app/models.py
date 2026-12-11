@@ -20,6 +20,12 @@ class User(Base):
     nickname = Column(String(50), nullable=False, default="")
     password_hash = Column(String(255), nullable=False)
     avatar = Column(String(255), nullable=False, default="")   # 头像 URL
+    avatar_status = Column(String(16), nullable=False, default="approved")
+    avatar_review_reason = Column(String(200), nullable=False, default="")
+    # IP_REGION_V1: 最近一次活跃归属地（可在编辑资料里刷新）
+    ip_region = Column(String(16), nullable=False, default="", server_default="")
+    # IP_REGION_V1: 个人开关 —— 1=隐藏归属地（全站显示「未知」）
+    ip_hidden = Column(Integer, nullable=False, default=0, server_default="0")
     email = Column(String(120), nullable=False, default="", index=True)  # 绑定邮箱
     chat_theme = Column(String(30), nullable=False, default="")   # 聊天气泡主题
     chat_bg = Column(String(255), nullable=False, default="")     # 聊天背景图 URL
@@ -37,9 +43,21 @@ class User(Base):
     diaries = relationship("Diary", back_populates="author", cascade="all, delete-orphan")
     comments = relationship("Comment", back_populates="author", cascade="all, delete-orphan")
     balance = Column(Integer, nullable=False, default=0)         # 余额（整数金币，兼容旧逻辑）
-    balance_cents = Column(Integer, nullable=False, default=0)   # 余额（单位：分，1金币=100分，支持小数）
+    balance_cents = Column(Integer, nullable=False, default=0)
+    wearing_frame_id = Column(Integer, nullable=False, default=0)  # FRAME_V1 佩戴的头像框ID   # 余额（单位：分，1金币=100分，支持小数）
     vip_expire = Column(DateTime, nullable=True)               # 会员到期时间
     page_bg = Column(String(255), nullable=False, default="")  # 会员整页背景图URL
+    page_bg_status = Column(String(16), nullable=False, default="none")  # none/pending/approved/rejected
+    page_bg_reason = Column(String(200), nullable=False, default="")  # 审核备注
+    customize = Column(String(20), nullable=False, default="")  # 个性标签（显示在头像下方）
+    # TAG_REVIEW_V1: 个性标签审核（先显示，审核不通过再撤下）
+    pending_customize = Column(String(20), nullable=False, default="")   # 待审核/刚提交的标签
+    customize_status = Column(String(16), nullable=False, default="ok") # ok/pending/rejected
+
+    role_tag = Column(String(16), nullable=False, default="")
+    wearing_medals = Column(String(200), nullable=False, default="")
+    honor = Column(String(20), nullable=False, default="")
+    honor_status = Column(String(16), nullable=False, default="none")
     chat_bubble = Column(String(30), nullable=False, default="") # 会员聊天气泡样式
     bio = Column(String(200), nullable=False, default="")       # 个性标签(最多80字)
     is_banned = Column(Boolean, nullable=False, default=False, index=True)   # 是否封禁
@@ -64,6 +82,14 @@ class Moment(Base):
     status = Column(String(10), nullable=False, default="pending", index=True)  # pending待审 approved通过 rejected驳回
     # FAV_VIEW_V1: 浏览量（详情页被打开一次 +1）
     view_count = Column(Integer, nullable=False, default=0, server_default="0")
+    # IP_REGION_V1: 发帖时记录的归属地（如「湖南」），写完不变；空=未知
+    ip_region = Column(String(16), nullable=False, default="", server_default="")
+    # IP_REGION_V1: 本条帖子是否隐藏归属地（发帖时可关闭）
+    ip_hidden = Column(Integer, nullable=False, default=0, server_default="0")
+    # CODE_FILE_V1: 代码文件帖的文件信息（空=纯粘贴代码的老帖子）
+    code_file_url = Column(String(255), nullable=False, default="", server_default="")
+    code_file_name = Column(String(120), nullable=False, default="", server_default="")
+    code_file_size = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     author = relationship("User", back_populates="moments")
@@ -83,7 +109,12 @@ class Comment(Base):
     parent_id = Column(Integer, nullable=True)   # 回复哪条评论（可空）
     reply_to_id = Column(Integer, nullable=True)
     reply_to_nickname = Column(String(64), nullable=True, default="")
+    status = Column(String(16), nullable=False, default="approved", index=True)  # pending/approved
 
+    # CMT_IMG_V2: 评论图片（JSON 数组字符串）
+    images = Column(Text, nullable=False, default="[]")
+    # IP_REGION_V1: 评论时记录的归属地
+    ip_region = Column(String(16), nullable=False, default="", server_default="")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
 
     moment = relationship("Moment", back_populates="comments")
@@ -120,6 +151,8 @@ class Announcement(Base):
     content = Column(Text, nullable=False, default="")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     target_version = Column(String(20), nullable=False, default="")  # 指定版本(空=所有版本)
+    # PINNED_V1: 首页「全站置顶」跑马灯开关
+    is_pinned = Column(Boolean, nullable=False, default=False)
 
 
 class MomentLike(Base):
@@ -255,6 +288,50 @@ class AppConfig(Base):
     value = Column(Text, nullable=False, default="")
 
 
+class Popup(Base):
+    """POPUP_MULTI_V1: App 弹窗（可多条，仿 iOS 风格）
+
+    按钮行为 action：
+      close  = 关闭弹窗（默认，用户点了窗就消失）
+      update = 跳转浏览器打开指定链接
+      exit   = 退出应用
+    """
+    __tablename__ = "popups"
+
+    id = Column(Integer, primary_key=True, index=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    title = Column(String(100), nullable=False, default="")
+    content = Column(Text, nullable=False, default="")
+    image = Column(String(255), nullable=False, default="")   # 可选配图
+
+    btn1_text = Column(String(30), nullable=False, default="")
+    btn1_action = Column(String(20), nullable=False, default="close")
+    btn1_url = Column(String(300), nullable=False, default="")
+
+    btn2_text = Column(String(30), nullable=False, default="")
+    btn2_action = Column(String(20), nullable=False, default="close")
+    btn2_url = Column(String(300), nullable=False, default="")
+
+    force_exit = Column(Boolean, nullable=False, default=False)  # 点空白也退出
+    priority = Column(Integer, nullable=False, default=0)        # 数字大的先弹
+    target = Column(String(20), nullable=False, default="all")   # all / android / ios
+    once = Column(Boolean, nullable=False, default=False)        # 每人只弹一次
+
+    start_at = Column(DateTime, nullable=True)   # 生效开始
+    end_at = Column(DateTime, nullable=True)     # 生效结束
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class UserPopupSeen(Base):
+    """记录用户已看过哪些弹窗（用于 once 只弹一次）"""
+    __tablename__ = "user_popup_seen"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, index=True, nullable=False)
+    popup_id = Column(Integer, index=True, nullable=False)
+    seen_at = Column(DateTime, default=datetime.utcnow)
+
+
 class UserDevice(Base):
     """登录设备（用于多设备限制；会员3台，普通1台）"""
     __tablename__ = "user_devices"
@@ -324,6 +401,23 @@ class PrivateMessage(Base):
     content = Column(Text, nullable=False, default="")
     is_read = Column(Boolean, nullable=False, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    # RED_PACKET_V1: 消息类型 text / redpacket
+    msg_type = Column(String(16), nullable=False, default="text")
+    packet_id = Column(Integer, nullable=False, default=0)
+
+
+class RedPacket(Base):
+    """RED_PACKET_V1: 私信红包（社区金币）"""
+    __tablename__ = "red_packets"
+    id = Column(Integer, primary_key=True, index=True)
+    sender_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    receiver_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    amount = Column(Integer, nullable=False, default=0)          # 金币数（整数）
+    blessing = Column(String(120), nullable=False, default="")  # 祝福语
+    status = Column(String(16), nullable=False, default="pending", index=True)  # pending / opened / refunded
+    opened_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
 
 class Reviewer(Base):
     """审核员（独立表，不属于普通用户）"""
@@ -659,4 +753,123 @@ class CaptchaChallenge(Base):
     token = Column(String(64), nullable=False, unique=True, index=True)
     answer = Column(Integer, nullable=False, default=0)
     used = Column(Boolean, nullable=False, default=False, index=True)
+    tries = Column(Integer, nullable=False, default=0)  # SEC_FIX: 尝试次数
+    # CAPTCHA_IMG_V1: 存原题文本，供图片接口画出与文字题完全一致的内容
+    question = Column(String(64), nullable=False, default="")
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+class Bookmark(Base):
+    """通用收藏：target_type = app / resource"""
+    __tablename__ = "bookmarks"
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    target_type = Column(String(16), nullable=False, default="app", index=True)
+    target_id = Column(Integer, nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class UserMedal(Base):
+    __tablename__ = "user_medals"
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    code = Column(String(24), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class HonorApply(Base):
+    __tablename__ = "honor_applies"
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    honor = Column(String(20), nullable=False, default="")
+    status = Column(String(16), nullable=False, default="pending", index=True)
+    reason = Column(String(200), nullable=False, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    reviewed_at = Column(DateTime, nullable=True)
+
+
+class AdminOpLog(Base):
+    """SEC_FIX 管理员操作日志：记录删帖/封号/审核等写操作，便于事后溯源"""
+    __tablename__ = "admin_op_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    admin_id = Column(Integer, nullable=False, default=0, index=True)
+    admin_name = Column(String(80), nullable=False, default="")
+    method = Column(String(10), nullable=False, default="")
+    path = Column(String(300), nullable=False, default="")
+    query = Column(String(400), nullable=False, default="")
+    ip = Column(String(64), nullable=False, default="")
+    status_code = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+# ================= POLL_V1 投票 =================
+class Poll(Base):
+    """投票主体：一条动态最多一个投票"""
+    __tablename__ = "polls"
+    id = Column(Integer, primary_key=True, index=True)
+    moment_id = Column(Integer, nullable=False, default=0, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    question = Column(String(200), nullable=False, default="")
+    multi = Column(Integer, nullable=False, default=0)      # 0=单选 1=多选（当前只做单选）
+    end_at = Column(DateTime, nullable=True)                # 截止时间，null=永不过期
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class PollOption(Base):
+    """投票选项"""
+    __tablename__ = "poll_options"
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, ForeignKey("polls.id", ondelete="CASCADE"), nullable=False, index=True)
+    text = Column(String(120), nullable=False, default="")
+    sort = Column(Integer, nullable=False, default=0)
+
+
+class PollVote(Base):
+    """投票记录：单选 => 同一 poll 同一 user 只能一条"""
+    __tablename__ = "poll_votes"
+    __table_args__ = (UniqueConstraint("poll_id", "user_id", name="uq_poll_vote"),)
+    id = Column(Integer, primary_key=True, index=True)
+    poll_id = Column(Integer, ForeignKey("polls.id", ondelete="CASCADE"), nullable=False, index=True)
+    option_id = Column(Integer, ForeignKey("poll_options.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+# ================= FRAME_V1 头像框 =================
+class AvatarFrame(Base):
+    """头像框（官方上架）"""
+    __tablename__ = "avatar_frames"
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), nullable=False, default="")
+    image = Column(String(300), nullable=False, default="")   # 帧图相对路径
+    price = Column(Integer, nullable=False, default=0)        # 金币价格，0=免费
+    sort = Column(Integer, nullable=False, default=0)
+    enabled = Column(Boolean, nullable=False, default=True)   # 是否上架
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
+class UserFrame(Base):
+    """用户拥有的头像框"""
+    __tablename__ = "user_frames"
+    __table_args__ = (UniqueConstraint("user_id", "frame_id", name="uq_user_frame"),)
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    frame_id = Column(Integer, ForeignKey("avatar_frames.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+class Medal(Base):
+    """MEDAL_CLOUD_V1: 云端勋章目录
+
+    客户端不再硬编码勋章的画法，改为拉这个表渲染图片。
+    加新勋章 = 后台插一行数据，不用发版。
+    """
+    __tablename__ = "medals"
+
+    id = Column(Integer, primary_key=True, index=True)
+    code = Column(String(64), unique=True, nullable=False, index=True)
+    name = Column(String(64), nullable=False, default="")
+    image_url = Column(String(512), nullable=False, default="")
+    kind = Column(String(32), nullable=False, default="normal")   # normal/tech/vip/official/staff
+    price = Column(Integer, nullable=False, default=0)
+    animated = Column(Boolean, nullable=False, default=False)
+    sort = Column(Integer, nullable=False, default=0)
+    enabled = Column(Boolean, nullable=False, default=True)
+    desc = Column(String(256), nullable=False, default="")

@@ -7,6 +7,7 @@ from sqlalchemy import func
 from ..database import get_db
 from ..models import User, Moment, MomentTip, BalanceLog, Notification, UserDevice
 from ..deps import get_current_user
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/tip", tags=["打赏"])
 
@@ -28,7 +29,7 @@ def _add_balance(db: Session, user: User, delta: int, kind: str, detail: str, mo
     if after < 0:
         after = 0
     user.balance_cents = after
-    user.balance = after // 100
+    user.balance = round(after / 100.0, 2)  # WALLET_FIX_V2
     db.add(BalanceLog(
         user_id=user.id, delta=int(delta) * 100, kind=kind, detail=detail,
         moment_id=moment_id or 0, balance_after=after,
@@ -48,7 +49,7 @@ def tip_summary(moment_id: int, db: Session = Depends(get_db)):
     for uid, amt in rows:
         u = db.query(User).filter(User.id == uid).first()
         if u:
-            top.append({"user_id": uid, "nickname": u.nickname or u.username, "avatar": u.avatar or "", "amount": int(amt or 0)})
+            top.append({"user_id": uid, "nickname": u.nickname or u.username, "avatar": pub_avatar(u), "amount": int(amt or 0)})
     return {"moment_id": moment_id, "total": int(total), "count": int(count), "top": top}
 
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """小德社区 - 卡密兑换（用户端）+ 我的定向消息"""
 from datetime import datetime, timedelta
+from sqlalchemy import func
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from ..database import get_db
@@ -19,7 +20,11 @@ def redeem(data: dict, db: Session = Depends(get_db), current: User = Depends(ge
     code = str(data.get("code", "")).strip()
     if not code:
         raise HTTPException(status_code=400, detail="请输入卡密")
+    # 先精确匹配（走索引快路径）
     rc = db.query(RedeemCode).filter(RedeemCode.code == code).first()
+    # 兜底：大小写不敏感（用户误触 CapsLock / 输入法自动首字母大写）
+    if not rc:
+        rc = db.query(RedeemCode).filter(func.upper(RedeemCode.code) == code.upper()).first()
     if not rc:
         raise HTTPException(status_code=404, detail="卡密无效")
     if rc.status == 1:

@@ -1,305 +1,221 @@
-<div align="center">
-
 # 小德社区
 
-**一个轻量、干净的社区平台 · Android 客户端 + FastAPI 后端全栈开源**
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
+[![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material3-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org)
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Android](https://img.shields.io/badge/Android-7.0%2B-green.svg)](https://developer.android.com)
-[![Kotlin](https://img.shields.io/badge/Kotlin-1.9.22-purple.svg)](https://kotlinlang.org)
-[![Compose](https://img.shields.io/badge/Compose-BOM%202024.02-orange.svg)](https://developer.android.com/jetpack/compose)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-teal.svg)](https://fastapi.tiangolo.com)
+一个轻量的社区型 Android 应用，包含 Android 客户端、FastAPI 后端与网页管理后台。
 
-[官网](https://delai.fun) · [下载 APK](https://delai.fun/download/小德社区_2.8.1.apk) · [问题反馈](https://github.com/hxmfzl888/xiaode-community/issues)
+- **客户端**：Kotlin 1.9 + Jetpack Compose（Material 3）
+- **后端**：Python FastAPI + SQLAlchemy + SQLite
+- **管理后台**：原生 HTML + JavaScript 单页
 
-</div>
-
----
-
-## 项目简介
-
-小德社区是一个完整可运行的社区平台，包含 **Android 客户端** 与 **FastAPI 后端服务**，两端代码全部开源。
-
-不是 Demo，不是脚手架 —— 是真实运营中的产品代码，包含账号体系、内容审核、金币经济、会员体系等完整业务逻辑。
-
-### 核心特性
-
-**客户端**
-- Jetpack Compose 全量实现，零 XML 布局
-- Material 3 + 液态玻璃视觉风格
-- 6 个主 Tab：广场 / 应用 / 资源 / 小德 / 消息 / 我的
-- 头像自由裁剪（拖拽 + 双指缩放）
-- 扫码登录、个人二维码
-- 本地预置 AI 问答（离线秒回）
-- 深色模式、宋体字体支持
-
-**后端**
-- 28 个业务路由模块，9,300+ 行 Python
-- JWT 鉴权（HS256，30 天有效期）
-- bcrypt 密码哈希
-- 内容先审后发（帖子 / 应用 / 资源 / 评论）
-- 推荐算法：关注优先 + 热度加权
-- 金币经济系统 + VIP 会员 + 任务中心
-- 邮件验证码（SMTP）
-- 完整管理后台（含 Android 4.4 兼容精简版）
+> 项目由个人独立开发并持续维护。部分界面与交互思路参考了同类产品，其余为自主设计与实现。
 
 ---
 
-## 技术栈
+## 功能概览
 
 ### 客户端
-
-| 组件 | 技术 |
-|---|---|
-| 语言 | Kotlin 1.9.22 |
-| UI | Jetpack Compose（BOM 2024.02.01）+ Material 3 |
-| 架构 | MVVM + Repository |
-| 网络 | Retrofit 2 + OkHttp 3 + Gson |
-| 图片 | Coil |
-| 二维码 | ZXing core 3.5.3 |
-| 相机 | CameraX 1.3.1 |
-| SDK | minSdk 24 / targetSdk 34 / compileSdk 34 |
-| 构建 | Gradle 8.4 + AGP 8.2 |
+- 社区动态：图文帖、代码文件帖（文件卡片 + 在线预览 / 查看代码 / 下载）
+- 应用与资源分享、下载统计
+- 私信聊天、完整表情面板
+- 等级中心、每日签到、金币体系
+- 头像框、个性标签（改后先显示，后台审核）
+- 消息通知、举报（帖子 / 评论）
+- 个人主页（UID 展示、按 UID 搜索）
 
 ### 后端
-
-| 组件 | 技术 |
-|---|---|
-| 语言 | Python 3.10 ~ 3.12 |
-| 框架 | FastAPI 0.115 |
-| ORM | SQLAlchemy 2.0 |
-| 数据库 | SQLite（可换 PostgreSQL）|
-| 鉴权 | python-jose（JWT HS256）|
-| 密码 | passlib + bcrypt |
-| 服务器 | uvicorn |
+- 用户注册登录：手机号、邮箱、第三方聚合登录
+- 动态 / 评论 / 举报及审核流
+- 应用、资源管理
+- 金币、等级、签到、红包、兑换码
+- 审核台 `static/admin_lite.html`：动态 / 评论 / 标签 / 应用 / 资源
+- IP 归属地解析（含港澳台 → 中国香港 / 中国澳门 / 中国台湾）
+- 邮件验证码、图形验证码、限流与安全加固
 
 ---
 
 ## 目录结构
 
 ```
-xiaode-community/
-├── app/                          # 📱 Android 客户端
+.
+├── app/                        # Android 客户端
+│   ├── build.gradle.kts
+│   ├── proguard-rules.pro
 │   └── src/main/
-│       ├── java/com/xiaode/community/
-│       │   ├── data/             # 网络层、模型、仓库
-│       │   ├── ui/               # 界面
-│       │   │   ├── auth/         # 登录注册、启动页
-│       │   │   ├── square/       # 广场、帖子详情
-│       │   │   ├── appstore/     # 应用商店
-│       │   │   ├── resource/     # 资源库
-│       │   │   ├── chat/         # 私信、AI 助手
-│       │   │   ├── social/       # 个人主页、关注
-│       │   │   ├── mine/         # 我的、编辑资料
-│       │   │   ├── common/       # 通用组件
-│       │   │   └── theme/        # 主题、字体
-│       │   └── XiaodeRoot.kt     # 导航根
-│       └── res/                  # 资源文件
-│
-├── backend/                      # 🖥 FastAPI 后端
+│       ├── AndroidManifest.xml
+│       ├── java/com/xiaode/community/   # Kotlin 源文件
+│       ├── res/                          # 布局、图片、主题
+│       └── assets/                       # 字体、表情等素材
+├── backend/                    # FastAPI 后端
 │   ├── app/
-│   │   ├── main.py               # 主入口
-│   │   ├── models.py             # 数据模型
-│   │   ├── schemas.py            # Pydantic 模型
-│   │   ├── auth.py               # JWT + 密码
-│   │   ├── deps.py               # 鉴权依赖
-│   │   ├── database.py           # 数据库连接
-│   │   └── routers/              # 28 个路由模块
-│   ├── static/                   # 管理后台页面
+│   │   ├── main.py             # 应用入口
+│   │   ├── models.py           # 数据模型
+│   │   ├── schemas.py          # 请求 / 响应模型
+│   │   ├── auth.py             # JWT 鉴权
+│   │   ├── database.py         # 数据库连接
+│   │   ├── security.py         # 安全工具
+│   │   ├── ip_region.py        # IP 归属地
+│   │   ├── mailer.py           # 邮件发送
+│   │   └── routers/            # 业务路由模块
+│   ├── static/                 # 管理后台页面
+│   ├── sql/                    # 建表脚本
 │   ├── requirements.txt
-│   ├── .env.example
-│   └── run.sh
-│
-├── BUILD.md                      # 详细部署教程
-├── DISCLAIMER.md                 # 免责声明
-└── LICENSE                       # MIT
+│   └── .env.example            # 环境变量示例
+├── gradle/wrapper/             # Gradle Wrapper
+├── build.gradle.kts
+├── settings.gradle.kts
+├── gradle.properties
+├── gradlew / gradlew.bat
+├── BUILD.md                    # 构建说明
+├── DISCLAIMER.md               # 免责声明
+├── LICENSE                     # MIT
+└── README.md
 ```
 
 ---
 
 ## 快速开始
 
-### 一、后端
+### 后端
+
+环境要求：**Python 3.10+**
 
 ```bash
 cd backend
 
-# 1. 创建虚拟环境
-python3 -m venv venv
-source venv/bin/activate
+# 1) 创建虚拟环境
+python3 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
-# 2. 安装依赖
+# 2) 安装依赖
 pip install -r requirements.txt
 
-# 3. 配置环境变量
+# 3) 配置环境变量
 cp .env.example .env
-# 编辑 .env，至少填写 XIAODE_SECRET_KEY
-python3 -c "import secrets;print(secrets.token_urlsafe(48))"   # 生成密钥
+#    编辑 .env，必须设置 XIAODE_SECRET_KEY
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
-# 4. 启动
-bash run.sh
-# 或前台：uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# 4) 启动服务
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-启动后访问 **http://127.0.0.1:8000/docs** 查看自动生成的 API 文档。
+启动后：
 
-> 数据库首次启动自动创建，无需手动建表。
+- 接口文档：<http://127.0.0.1:8000/docs>
+- 管理后台：`http://127.0.0.1:8000/static/admin_lite.html`
 
-### 二、客户端
+> ⚠️ **必须设置 `XIAODE_SECRET_KEY`**，否则服务会直接报错退出（避免使用弱默认密钥）。
+
+### 客户端
+
+环境要求：**JDK 17 + Android SDK 34**（或直接用 Android Studio 打开项目）
 
 ```bash
-# 1. 确认 SDK 路径
-echo "sdk.dir=/path/to/android-sdk" > local.properties
+# 1) 修改后端地址
+#    编辑 app/src/main/java/com/xiaode/community/data/ApiClient.kt
+#    将 BASE_URL / MEDIA_BASE 改成你自己的后端地址
 
-# 2. 编译 Debug 包
+# 2) 签名配置（可选，调试可跳过）
+#    将自己的 keystore 放到 app/ 同级或指定 XIAODE_STORE_FILE
+#    推荐通过环境变量传入密码，不要写进 gradle.properties
+
+# 3) 编译
 ./gradlew assembleDebug
 
-# 3. 安装
-adb install app/build/outputs/apk/debug/app-debug.apk
+# 产物：app/build/outputs/apk/debug/app-debug.apk
 ```
 
-**如果你的后端不在本机**，修改 `app/src/main/java/com/xiaode/community/data/ApiService.kt` 里的 `BASE_URL`。
+---
 
-**要打正式包**，需要自己生成签名：
+## 环境变量
 
-```bash
-keytool -genkey -v -keystore my-release.jks -keyalg RSA \
-        -keysize 2048 -validity 10000 -alias mykey
-```
+| 变量 | 必填 | 说明 |
+|---|:---:|---|
+| `XIAODE_SECRET_KEY` | ✅ | JWT 签名密钥，随机长字符串 |
+| `SECRET_KEY` | 可选 | 第三方聚合登录共用密钥 |
+| `DATABASE_URL` | 可选 | 默认 `sqlite:///./xiaode.db`；也可用 PostgreSQL |
+| `HOST` / `PORT` | 可选 | 监听地址与端口，默认 `0.0.0.0:8000` |
+| `XIAODE_SMTP_HOST` | 可选 | 邮件服务器，如 `smtp.qq.com` |
+| `XIAODE_SMTP_PORT` | 可选 | 端口，SSL 通常为 465 |
+| `XIAODE_SMTP_USER` | 可选 | 发件邮箱账号 |
+| `XIAODE_SMTP_PASS` | 可选 | **邮箱授权码**（不是登录密码） |
+| `XIAODE_SMTP_FROM` | 可选 | 发件人地址 |
 
-然后在 `app/build.gradle.kts` 中配置 `signingConfigs`。
+完整示例见 `backend/.env.example`。
 
 ---
 
-## 主要功能
+## 常见问题
 
-### 社区
-- 发帖（图文 / 视频 / 频道 / 标签）
-- 评论、回复、点赞、收藏
-- 关注 / 粉丝
-- 频道创建与加入
-- 全文搜索（帖子 / 频道 / 用户 / UID 精准匹配）
+**Q：后端启动报 `RuntimeError: 必须设置环境变量 XIAODE_SECRET_KEY`**
+A：这是有意的安全检查。请在 `.env` 里设置 `XIAODE_SECRET_KEY`，值为随机长字符串。
 
-### 应用商店
-- APK 上传 / 外链
-- 应用详情、截图、分类
-- 下载统计、评论评分
+**Q：客户端编译报 SDK 找不到**
+A：需要 Android SDK 34 与 JDK 17。在 `app/build.gradle.kts` 检查 `compileSdk` / `targetSdk`，并在 `local.properties` 里指定 `sdk.dir`。
 
-### 资源库
-- 链接 / 文件两种形式
-- 付费资源（金币）
-- 打赏
+**Q：客户端连不上后端**
+A：`ApiClient.kt` 里的 `BASE_URL` 默认是占位地址 `https://api.example.com/`，请改成你自己的后端地址。若用 HTTP 明文，需要在 `AndroidManifest.xml` 配置 `usesCleartextTraffic`。
 
-### 账号体系
-- 邮箱注册（QQ 号 + 域名快捷输入）
-- UID 8 位数字唯一 ID
-- 等级、经验、金币
-- VIP 会员
-- 每日签到、任务中心
-- 兑换码
+**Q：邮件验证码发不出去**
+A：`XIAODE_SMTP_PASS` 必须填**邮箱授权码**（不是登录密码）。QQ 邮箱需在「设置 → 账户 → POP3/SMTP 服务」中开启并生成授权码。
 
-### 内容安全
-- **先审后发**：帖子 / 应用 / 资源 / 评论全部需审核
-- 举报系统（帖子 / 评论 / 用户）
-- 用户封禁
-- 审核员角色（可分配权限）
-
-### 管理后台
-- `/admin` — 完整版（需 Chrome 55+）
-- `/admin/lite` — 精简版（**兼容 Android 4.4**，帖子 / 应用 / 资源 / 举报四合一）
-- `/reviewer` — 审核员专用
+**Q：上传的图片 404**
+A：请确认 `static/uploads`（及 `static/avatars` 等）目录存在并有写权限。该目录被 `.gitignore` 排除，需要自行创建。
 
 ---
 
-## API 概览
+## 更新日志
 
-| 模块 | 路径前缀 | 说明 |
-|---|---|---|
-| 认证 | `/api/auth` | 注册、登录、验证码、找回密码 |
-| 帖子 | `/api/moments` | 发帖、列表、详情、点赞、收藏 |
-| 评论 | `/api/moments/{id}/comments` | 评论、回复 |
-| 应用 | `/api/apps` | 应用列表、详情、下载 |
-| 资源 | `/api/resources` | 资源列表、详情 |
-| 用户 | `/api/users` | 个人主页、编辑资料 |
-| 社交 | `/api/social` | 关注、粉丝、动态 |
-| 搜索 | `/api/search` | 综合搜索 |
-| 私信 | `/api/chat` | 会话、消息 |
-| 金币 | `/api/coins` | 余额、流水、兑换 |
-| VIP | `/api/vip` | 套餐、开通 |
-| 任务 | `/api/task` | 每日任务、签到 |
-| 通知 | `/api/notifications` | 消息通知 |
-| 审核 | `/api/admin` | 后台管理接口 |
-| 扫码 | `/api/qr` | 扫码登录 |
+### v3.5.0
+- 代码文件帖：正文留空，改为文件卡片展示，支持在线预览 / 查看代码 / 下载
+- 上传文件后编辑框不再填充代码全文，改用「改用粘贴代码」入口
+- 举报页 UI 全新改版（网格化布局）
+- 评论支持举报入口
+- 等级中心与签到页简约化
+- 主页个性标签改为渐变胶囊样式，并支持「审核中」状态
+- 港澳台 IP 归属地修正为中国香港 / 中国澳门 / 中国台湾
+- 个性标签审核流：修改后先显示，后台可审核
+- 修复代码文件帖发布失败（content 上限 6000 → 100000）
+- 审核台新增标签审核分类，审核端支持查看代码文件
 
-完整文档见运行后的 `/docs`（Swagger UI）。
+### v3.4.x
+- 加载态升级、发帖页布局重构、主页顶栏减负
+- 支持邮箱登录、下拉刷新修复、动效增强
 
 ---
 
-## 数据库
+## 安全提示
 
-默认 SQLite，单文件 `xiaode.db`，首次启动自动建表。
-
-主要表：
-
-```
-users              用户
-moments            帖子
-comments           评论
-moment_likes       点赞
-moment_favorites   收藏
-apps              应用
-resources         资源
-channels          频道
-friendships       关注关系
-notifications     通知
-reports           举报
-coin_accounts     金币账户
-coin_logs         金币流水
-vip_orders        VIP 订单
-tasks             任务
-```
-
-**换 PostgreSQL**：修改 `.env` 里的 `DATABASE_URL` 即可，SQLAlchemy 自动适配。
-
----
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request。
-
-1. Fork 本仓库
-2. 创建分支 `git checkout -b feature/your-feature`
-3. 提交改动 `git commit -m "feat: 你的功能"`
-4. 推送 `git push origin feature/your-feature`
-5. 发起 Pull Request
-
-**提交信息规范**：`feat:` 新功能 / `fix:` 修复 / `docs:` 文档 / `refactor:` 重构 / `style:` 格式
-
----
-
-## 免责声明
-
-本项目仅供**学习与技术交流**使用。
-
-- 使用者需自行承担部署与运营的全部责任
-- 请遵守当地法律法规，不得用于违法用途
-- 严禁发布违法违规、侵犯他人权益的内容
-- 作者不对使用本项目产生的任何后果负责
-
-详见 [DISCLAIMER.md](DISCLAIMER.md)
+- **`.env` 永远不要提交到仓库**（`.gitignore` 已排除）
+- **keystore 与数据库文件不要提交**
+- 上传目录（`static/uploads`、`static/avatars` 等）已在 `.gitignore` 中排除
+- 生产环境请启用 HTTPS、反向代理与请求限流
+- 邮箱请使用「授权码」而非账号密码，并定期更换
 
 ---
 
 ## 许可证
 
-[MIT License](LICENSE) — 可自由使用、修改、商用，无需署名。
+**MIT License** —— 可自由使用、修改、商用、分发，无需署名。
+
+详见 [LICENSE](./LICENSE)。
 
 ---
 
-<div align="center">
+## 免责声明
 
-**如果这个项目对你有帮助，点个 ⭐ 支持一下**
+本项目仅供学习与交流。使用者需自行遵守所在地区法律法规，因使用本项目产生的后果由使用者自行承担。详见 [DISCLAIMER.md](./DISCLAIMER.md)。
 
-[官网](https://delai.fun) · [下载](https://delai.fun) · [Issues](https://github.com/hxmfzl888/xiaode-community/issues)
+---
 
-</div>
+## 贡献
+
+欢迎提 Issue 与 Pull Request。
+
+---
+
+**作者**：政鑒（[@hxmfzl888](https://github.com/hxmfzl888)）

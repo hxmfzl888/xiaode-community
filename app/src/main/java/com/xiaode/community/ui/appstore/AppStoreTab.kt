@@ -5,13 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -24,189 +22,278 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.xiaode.community.data.*
 import com.xiaode.community.ui.common.*
-import com.xiaode.community.ui.theme.BrandBlue
-import kotlinx.coroutines.launch
-import com.xiaode.community.ui.common.SkeletonPostList
-import com.xiaode.community.ui.common.EmptyState
-import com.xiaode.community.ui.common.IconEmptyState
-import androidx.compose.material.icons.filled.Android
+import com.xiaode.community.ui.common.GlobalRefresh
 
-/** 应用商店主页：列表 + 搜索 + 上传入口 */
-@OptIn(ExperimentalMaterial3Api::class)
-// SF_POLISH_ALL: StarFree 风格统一
+/**
+ * QF_APPSTORE_V3: 应用商店 —— 1:1 复刻清风社区
+ *
+ * 结构：顶栏（品牌 26sp + 搜索 52dp）→ 横滑 tab（72dp/格 + 橙色渐变条）
+ *      → 上传入口 → 排序栏 → 白底行列表（56dp 图标 + 30dp 下载按钮）
+ * 动效：入场 46dp 位移 + 0.90 缩放 + 560ms + 56ms 错开
+ *      按压 0.88 缩放 + 0.72 变暗
+ */
 @Composable
 fun AppStoreTab(nav: NavController) {
-    val api = Repo.api
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
     var apps by remember { mutableStateOf<List<AppOut>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var keyword by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
+    var loadingMore by remember { mutableStateOf(false) }
+    var hasMore by remember { mutableStateOf(true) }
+    var page by remember { mutableIntStateOf(0) }
+    var catIdx by remember { mutableIntStateOf(0) }
+    var sortIdx by remember { mutableIntStateOf(0) }
+    var confirmApp by remember { mutableStateOf<AppOut?>(null) }
 
-    suspend fun load() {
-        loading = true
-        when (val r = safeCall { api.apps(keyword.trim(), category) }) {
-            is ApiResult.Ok -> apps = r.data
-            is ApiResult.Err -> apps = emptyList()
+    val cats = listOf("全部", "游戏", "工具", "社交", "影音", "阅读", "其他")
+    val sorts = listOf("最新", "最热", "下载最多")
+    val pageSize = 20
+
+    suspend fun load(reset: Boolean) {
+        if (reset) { page = 0; hasMore = true; loading = true }
+        val offset = if (reset) 0 else page * pageSize
+        val cat = if (catIdx == 0) "" else cats[catIdx]
+        when (val r = safeCall {
+            Repo.api.apps(q = "", category = cat, limit = pageSize, offset = offset)
+        }) {
+            is ApiResult.Ok -> {
+                // PAGEFIX_V2: 空页返回时立即停止，避免转圈卡死
+                if (r.data.isEmpty()) { hasMore = false; loadingMore = false; loading = false; if (reset) apps = emptyList(); return }
+                val base = if (reset) r.data else apps + r.data
+                apps = when (sortIdx) {
+                    1 -> base.sortedByDescending { it.viewCount }
+                    2 -> base.sortedByDescending { it.downloadCount }
+                    else -> base
+                }
+                hasMore = r.data.size >= pageSize
+                if (!reset) page++
+            }
+            is ApiResult.Err -> snackbar.showSnackbar(r.message)
         }
         loading = false
+        loadingMore = false
     }
-    LaunchedEffect(Unit) { load() }
+
+    // TAB_REFRESH: 全站下拉刷新触发重新加载
+    LaunchedEffect(GlobalRefresh.tick) {
+        if (GlobalRefresh.tick > 0) {
+            GlobalRefresh.begin()
+            try { load(true) } finally { GlobalRefresh.end() }
+        }
+    }
+    LaunchedEffect(catIdx, sortIdx) { load(true) }
+
+    /* PAGEFIX_V2: shouldLoadMore 已被 snapshotFlow 取代 */
+    // PAGEFIX_V2: 用 snapshotFlow 持续监听滚动位置，避免只触发一次
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            (total > 0) to (last >= total - 4)
+        }.collect { (hasItems, nearEnd) ->
+            if (hasItems && nearEnd && hasMore && !loading && !loadingMore) {
+                loadingMore = true
+                load(false)
+            }
+        }
+    }
 
     Scaffold(
-        topBar = {
-            androidx.compose.material3.Surface(
-                color = MaterialTheme.colorScheme.background,
-                modifier = Modifier.fillMaxWidth(),
+        containerColor = QfSpec.PAGE_BG,
+        snackbarHost = { SnackbarHost(snackbar) },
+    ) { inner ->
+        Column(Modifier.fillMaxSize().padding(inner)) {
+            // ── 顶部栏（品牌 + 搜索）──
+            QfTopBar(
+                brand = "小德社区",
+                onSearchClick = { nav.navigate("app_search") },
+            )
+            // ── 横滑 tab 条 ──
+            QfTabBar(
+                tabs = cats,
+                selectedIndex = catIdx,
+                onSelect = { catIdx = it },
+            )
+            // tab 条底部一条极淡分割线
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(QfSpec.DIVIDER))
+
+            // ── 上传入口行 ──
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier.weight(1f).height(40.dp)
-                            .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surface)
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Search, "搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = keyword,
-                            onValueChange = { keyword = it },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = androidx.compose.ui.graphics.SolidColor(BrandBlue),
-                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { scope.launch { load() } }),
-                            decorationBox = { inner ->
-                                if (keyword.isEmpty()) Text("搜索应用", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                inner()
-                            },
-                        )
-                        if (keyword.isNotEmpty()) {
-                            Icon(Icons.Filled.Close, "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp).clickable { keyword = ""; scope.launch { load() } })
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(onClick = { scope.launch { load() } }) { Text("搜索", color = MaterialTheme.colorScheme.primary) }
-                }
-            }
-        },
-        floatingActionButton = {
-            SmallFloatingActionButton(
-                onClick = { nav.navigate("app_upload") },
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                shape = androidx.compose.foundation.shape.CircleShape,
-                elevation = FloatingActionButtonDefaults.elevation(4.dp),
-            ) {
-                Icon(Icons.Filled.Add, "上传应用", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-            }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(
                     "我的上传",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { nav.navigate("app_mine") }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    fontSize = 12.5.sp,
+                    color = QfSpec.BRAND,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable { nav.navigate("app_mine") }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 )
+                // DL_ENTRY_V339: 下载管理入口（从侧边栏移到这里）
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable { nav.navigate("downloads") }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.FileDownload,
+                        contentDescription = null,
+                        tint = QfSpec.BRAND,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text("下载管理", fontSize = 12.5.sp, color = QfSpec.BRAND)
+                }
                 Spacer(Modifier.weight(1f))
-            }
-            val cats = listOf("" to "全部", "游戏" to "游戏", "工具" to "工具", "社交" to "社交", "影音" to "影音", "阅读" to "阅读", "其他" to "其他")
-            androidx.compose.foundation.lazy.LazyRow(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(cats.size) { i ->
-                    val (key, label) = cats[i]
-                    val sel = category == key
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (sel) BrandBlue else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { category = key; scope.launch { load() } }
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 13.sp,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
-                        )
-                    }
+                Row(
+                    Modifier.clip(RoundedCornerShape(14.dp))
+                        .background(QfSpec.BRAND)
+                        .clickable { nav.navigate("app_upload") }
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Add, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        "上传应用", fontSize = 11.5.sp, color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
-            when {
-                loading -> SkeletonPostList(4)
-                apps.isEmpty() -> IconEmptyState(
-                    icon = Icons.Filled.Android,
-                    title = "还没有应用",
-                    desc = "上传你的第一个应用",
-                    actionText = "上传应用",
-                    onAction = { nav.navigate("app_upload") },
-                )
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    itemsIndexed(apps, key = { i, it -> "${it.id}_$i" }) { _, a ->
-                        AppRow(a) { nav.navigate("app_detail/${a.id}") }
+
+            // ── 排序栏 ──
+            Row(
+                Modifier.fillMaxWidth().height(38.dp).padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                sorts.forEachIndexed { i, s ->
+                    val sel = i == sortIdx
+                    Box(
+                        Modifier.clip(RoundedCornerShape(7.dp))
+                            .background(if (sel) QfSpec.BRAND_LIGHT else Color.Transparent)
+                            .clickable { sortIdx = i }
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            s,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (sel) QfSpec.BRAND_DARK else QfSpec.TEXT_HINT,
+                        )
                     }
-                    item { Spacer(Modifier.height(90.dp)) }
+                    if (i != sorts.lastIndex) Spacer(Modifier.width(4.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(QfSpec.DIVIDER))
+
+            // ── 列表 ──
+            when {
+                loading && apps.isEmpty() -> {
+                    Column(Modifier.fillMaxSize()) {
+                        repeat(8) { QfSkeletonRow(it) }
+                    }
+                }
+                apps.isEmpty() -> {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无内容", fontSize = 13.sp, color = QfSpec.TEXT_HINT)
+                    }
+                }
+                else -> {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(apps, key = { _, a -> a.id }) { i, a ->
+                            // 瀑布式入场：46dp 位移 + 0.90 缩放 + 56ms 错开
+                            Box(qfEnterModifier(i)) {
+                                QfAppRow(
+                                    name = a.name,
+                                    desc = a.summary,
+                                    iconUrl = if (a.icon.isBlank()) null
+                                    else ApiClient.absUrl(a.icon),
+                                    category = a.category.ifBlank { null },
+                                    meta = "v" + a.version.ifBlank { "1.0" } +
+                                        "  ·  " + fmtSize(a.apkSize),
+                                    onDownload = { confirmApp = a },
+                                    onClick = { nav.navigate("app_detail/" + a.id) },
+                                )
+                            }
+                        }
+                        if (loadingMore) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(14.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(20.dp),
+                                        color = QfSpec.BRAND,
+                                        strokeWidth = 2.dp,
+                                    )
+                                }
+                            }
+                        }
+                        item { Spacer(Modifier.height(12.dp)) }  /* PAGEFIX_V2 */
+                    }
                 }
             }
         }
+    }
+
+    // 下载确认弹窗
+    confirmApp?.let { a ->
+        AlertDialog(
+            onDismissRequest = { confirmApp = null },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = Color.White,
+            title = {
+                Text(
+                    "下载 " + a.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = QfSpec.TEXT_PRIMARY,
+                )
+            },
+            text = {
+                Column {
+                    Text("版本：" + a.version.ifBlank { "未知" }, fontSize = 13.sp, color = QfSpec.TEXT_SECONDARY)
+                    Spacer(Modifier.height(4.dp))
+                    Text("大小：" + fmtSize(a.apkSize), fontSize = 13.sp, color = QfSpec.TEXT_SECONDARY)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "该应用由社区用户上传，请自行甄别风险。",
+                        fontSize = 12.sp, color = QfSpec.TEXT_HINT, lineHeight = 18.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmApp = null
+                    nav.navigate("app_detail/" + a.id)
+                }) { Text("前往详情", color = QfSpec.BRAND_DARK) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmApp = null }) {
+                    Text("取消", color = QfSpec.TEXT_HINT)
+                }
+            },
+        )
     }
 }
 
-@Composable
-fun AppRow(a: AppOut, onClick: () -> Unit) {
-    Card(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(10.dp),
-    ) {
-        Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (a.icon.isBlank()) Text(a.name.take(1), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                else coil.compose.AsyncImage(
-                    model = ApiClient.absUrl(a.icon), contentDescription = null,
-                    modifier = Modifier.size(46.dp).clip(RoundedCornerShape(12.dp)),
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(a.name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
-                    if (a.version.isNotBlank()) {
-                        Spacer(Modifier.width(6.dp))
-                        Text("v${a.version}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (a.uploadType == "direct") {
-                        Spacer(Modifier.width(6.dp))
-                        Box(Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFFF9800).copy(alpha = 0.14f)).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                            Text("官方", fontSize = 9.sp, color = Color(0xFFFF9800))
-                        }
-                    }
-                }
-                if (a.summary.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(a.summary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
-                Spacer(Modifier.height(3.dp))
-                Text("${a.downloadCount} 次下载 · ${a.uploaderName}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(
-                onClick = onClick,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            ) { Text("查看", fontSize = 12.sp) }
-        }
+private fun fmtSize(b: Int): String {
+    if (b <= 0) return "未知"
+    return when {
+        b < 1024 -> b.toString() + " B"
+        b < 1048576 -> String.format("%.1f KB", b / 1024.0)
+        b < 1073741824 -> String.format("%.1f MB", b / 1048576.0)
+        else -> String.format("%.2f GB", b / 1073741824.0)
     }
 }

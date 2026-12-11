@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,22 +33,32 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 // SF_POLISH_ALL: StarFree 风格统一
 @Composable
-fun SearchScreen(nav: NavController, initialTab: Int = 0) {
+fun SearchScreen(nav: NavController, initialTab: Int = 0, initialKeyword: String = "") {
     val api = Repo.api
     val scope = rememberCoroutineScope()
     var tab by remember { mutableIntStateOf(initialTab) }   // 0=帖子 1=频道
-    var keyword by remember { mutableStateOf("") }
+    var keyword by remember { mutableStateOf(initialKeyword) }   // TAG_SEARCH_V1
     var moments by remember { mutableStateOf<List<MomentOut>>(emptyList()) }
     var channels by remember { mutableStateOf<List<Channel>>(emptyList()) }
     // UID_SEARCH_V1: 用户搜索结果
     var users by remember { mutableStateOf<List<UserSearchItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var searched by remember { mutableStateOf(false) }
+    // SEARCH_HISTORY_V1: 本地搜索历史（按 tab 分开存）
+    fun scopeKey(t: Int) = when (t) { 0 -> "posts"; 1 -> "channels"; else -> "users" }
+    var history by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(tab) { history = SearchHistory.list(scopeKey(tab)) }
 
     suspend fun doSearch() {
         val kw = keyword.trim()
         if (kw.isEmpty()) return
+        // UID_AUTOTAB_V1: 输入纯数字（UID）时，自动跳到「用户」tab
+        if (kw.length in 6..10 && kw.all { it.isDigit() } && tab != 2) {
+            tab = 2
+        }
         loading = true; searched = true
+        SearchHistory.add(scopeKey(tab), kw)
+        history = SearchHistory.list(scopeKey(tab))
         when (tab) {
             0 -> {
                 when (val r = safeCall { api.searchMoments(kw) }) {
@@ -70,6 +81,10 @@ fun SearchScreen(nav: NavController, initialTab: Int = 0) {
             }
         }
         loading = false
+    }
+    // TAG_SEARCH_V1: 带关键词进入时自动搜一次
+    LaunchedEffect(Unit) {
+        if (initialKeyword.isNotBlank()) doSearch()
     }
 
     Scaffold(
@@ -112,17 +127,40 @@ fun SearchScreen(nav: NavController, initialTab: Int = 0) {
             }
             when {
                 loading -> LoadingBox()
-                !searched -> EmptyBox(
-                    "输入关键词，搜索" + when (tab) {
-                        0 -> "帖子"
-                        1 -> "频道"
-                        else -> "用户（可直接输入 8 位 UID）"
+                !searched -> {
+                    // SEARCH_HISTORY_V1: 未开始搜索时，展示本地历史
+                    if (history.isEmpty()) {
+                        EmptyBox(
+                            "输入关键词，搜索" + when (tab) {
+                                0 -> "帖子"
+                                1 -> "频道"
+                                else -> "用户（可直接输入 8 位 UID）"
+                            }
+                        )
+                    } else {
+                        SearchHistoryPanel(
+                            items = history,
+                            onPick = { kw ->
+                                keyword = kw
+                                scope.launch { doSearch() }
+                            },
+                            onDelete = { kw ->
+                                SearchHistory.remove(scopeKey(tab), kw)
+                                history = SearchHistory.list(scopeKey(tab))
+                            },
+                            onClear = {
+                                SearchHistory.clear(scopeKey(tab))
+                                history = emptyList()
+                            },
+                        )
                     }
-                )
+                }
                 tab == 0 -> {
                     if (moments.isEmpty()) EmptyBox("没有找到相关帖子")
                     else LazyColumn(Modifier.fillMaxSize()) {
-                        itemsIndexed(moments, key = { i, it -> "${it.id}_$i" }) { _, m ->
+                        itemsIndexed(moments, key = { i, it -> "${it.id}_$i" }) { idx, m ->
+                            // MOTION_V342: 搜索结果弹入，逐条错开
+                            Box(Modifier.then(com.xiaode.community.ui.common.qfPopIn(idx))) {
                             MomentCard(
                                 m = m,
                                 myId = XiaodeApp.store.currentUserJson?.let { extractId(it) } ?: 0,
@@ -130,6 +168,7 @@ fun SearchScreen(nav: NavController, initialTab: Int = 0) {
                                 onDelete = {},
                                 onOpenDetail = { nav.navigate("detail/${m.id}") },
                             )
+                            }
                         }
                         item { Spacer(Modifier.height(24.dp)) }
                     }
@@ -154,10 +193,80 @@ fun SearchScreen(nav: NavController, initialTab: Int = 0) {
                     }
                 }
             }
+            }
+        }
+    }
+
+@Composable
+private fun SearchHistoryPanel(
+    items: List<String>,
+    onPick: (String) -> Unit,
+    onDelete: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "搜索历史",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "清空",
+                fontSize = 12.sp,
+                color = BrandBlue,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.fillMaxSize()) {
+            itemsIndexed(items) { idx, kw ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onPick(kw) }
+                        .padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Filled.Search,
+                        null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        kw,
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "删除",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onDelete(kw) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(20.dp)) }
         }
     }
 }
-
 @Composable
 private fun SearchChannelRow(ch: Channel, onClick: () -> Unit) {
     Card(

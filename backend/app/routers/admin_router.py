@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """小德日历 API - 后台管理路由（仅管理员）：用户管理 / 动态审核 / 统计 / 公告管理"""
+import os
 from typing import List, Optional
 from datetime import datetime, timedelta
 
@@ -14,6 +15,7 @@ from ..schemas import (
     UserOut, MomentOut, AnnouncementIn, AnnouncementOut, ReviewIn
 )
 from ..deps import get_current_admin
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/admin", tags=["后台管理"])
 
@@ -67,7 +69,7 @@ def stats_full(db: Session = Depends(get_db), admin: User = Depends(get_current_
 # ---------- 用户管理 ----------
 @router.get("/users", response_model=List[UserOut], summary="用户列表")
 def list_users(
-    limit: int = Query(50, ge=1, le=200),
+    limit: int = Query(50, ge=1, le=1000),
     offset: int = Query(0, ge=0),
     keyword: Optional[str] = Query(None, description="按用户名/昵称搜索"),
     db: Session = Depends(get_db),
@@ -76,7 +78,14 @@ def list_users(
     q = db.query(User)
     if keyword:
         like = "%%%s%%" % keyword
-        q = q.filter((User.username.like(like)) | (User.nickname.like(like)))
+        # ADMIN_EMAIL_SEARCH_V1: 支持按 用户名/昵称/邮箱/UID 搜索
+        # coalesce 兜住 NULL，避免 uid/email 为空时 LIKE 返回 NULL
+        q = q.filter(
+            (User.username.like(like))
+            | (User.nickname.like(like))
+            | (func.coalesce(User.email, "").like(like))
+            | (func.coalesce(User.uid, "").like(like))
+        )
     return q.order_by(User.id.desc()).offset(offset).limit(limit).all()
 
 
@@ -147,6 +156,7 @@ def list_all_moments(
             title=m.title or "",
             content=m.content,
             images=[x for x in (m.images or "").split(",") if x],
+            videos=[x for x in (getattr(m, "videos", "") or "").split(",") if x],
             status=m.status,
             created_at=m.created_at,
             user_id=m.user_id,
@@ -154,8 +164,66 @@ def list_all_moments(
             username=m.author.username if m.author else "",
             avatar=m.author.avatar if m.author else "",
             comment_count=len(m.comments) if m.comments is not None else 0,
+            # CODE_FILE_V1: 审核端需要看代码文件
+            lang=(getattr(m, "lang", "") or ""),
+            code_file_url=(getattr(m, "code_file_url", "") or ""),
+            code_file_name=(getattr(m, "code_file_name", "") or ""),
+            code_file_size=int(getattr(m, "code_file_size", 0) or 0),
         ))
     return out
+
+
+@router.get("/moments/code/{moment_id}", summary="读取代码文件内容（审核用）")
+def read_moment_code(
+    moment_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    """CODE_FILE_V1: 审核员查看帖子代码文件内容
+
+    只允许读取 /uploads/code_files/ 下的文件，2MB 上限，
+    UTF-8 优先，GBK 兜底。
+    """
+    m = db.query(Moment).filter(Moment.id == moment_id).first()
+    if not m:
+        raise HTTPException(status_code=404, detail="帖子不存在")
+
+    rel = (getattr(m, "code_file_url", "") or "").strip()
+    if not rel:
+        raise HTTPException(status_code=404, detail="该帖子没有代码文件")
+    if not rel.startswith("/uploads/code_files/"):
+        raise HTTPException(status_code=400, detail="文件路径非法")
+
+    base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    fp = os.path.join(base, rel.lstrip("/").replace("/", os.sep))
+    real = os.path.realpath(fp)
+    safe_root = os.path.realpath(os.path.join(base, "uploads", "code_files"))
+    if not real.startswith(safe_root + os.sep):
+        raise HTTPException(status_code=400, detail="文件路径越界")
+    if not os.path.isfile(real):
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    size = os.path.getsize(real)
+    if size > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="文件过大")
+
+    with open(real, "rb") as f:
+        data = f.read()
+    try:
+        code = data.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            code = data.decode("gbk")
+        except UnicodeDecodeError:
+            code = data.decode("utf-8", errors="replace")
+
+    return {
+        "ok": True,
+        "code": code,
+        "name": getattr(m, "code_file_name", "") or os.path.basename(real),
+        "lang": getattr(m, "lang", "") or "",
+        "size": size,
+    }
 
 
 @router.post("/moments/{moment_id}/review", response_model=MomentOut, summary="审核动态：通过/驳回")
@@ -178,6 +246,7 @@ def review_moment(
         title=m.title or "",
         content=m.content,
         images=[x for x in (m.images or "").split(",") if x],
+        videos=[x for x in (getattr(m, "videos", "") or "").split(",") if x],
         status=m.status,
         created_at=m.created_at,
         user_id=m.user_id,
@@ -566,17 +635,95 @@ def delete_reviewer(rid: int, db: Session = Depends(get_db), admin: User = Depen
 
 
 # ==================== 举报管理（主后台也可看） ====================
+def _report_target_info(db: Session, ttype: str, tid: int) -> dict:
+    """举报对象详情：应用/资源 -> 图标+名称+下载链接；用户 -> 头像+名称+个性标签+背景"""
+    info = {"kind": ttype, "exists": False}
+    try:
+        if ttype == "app":
+            a = db.query(AppItem).filter(AppItem.id == tid).first()
+            if a:
+                info.update({
+                    "exists": True, "title": a.name or "",
+                    "icon": a.icon or "", "summary": a.summary or "",
+                    "link": a.apk_url or a.ext_link or "",
+                    "category": a.category or "",
+                    "size": a.apk_size or 0,
+                    "uploader_id": a.uploader_id or 0,
+                    "status": a.status or "",
+                })
+        elif ttype == "resource":
+            r2 = db.query(ResourceItem).filter(ResourceItem.id == tid).first()
+            if r2:
+                info.update({
+                    "exists": True, "title": r2.name or "",
+                    "icon": r2.cover or r2.avatar or "",
+                    "summary": r2.summary or "",
+                    "link": r2.download_url or "",
+                    "category": r2.category or "",
+                    "size": r2.file_size or 0,
+                    "uploader_id": r2.uploader_id or 0,
+                    "status": r2.status or "",
+                })
+        elif ttype in ("user", "profile"):
+            u = db.query(User).filter(User.id == tid).first()
+            if u:
+                info.update({
+                    "exists": True, "title": (u.nickname or u.username or ""),
+                    "icon": pub_avatar(u),
+                    "honor": getattr(u, "honor", "") or "",
+                    "customize": u.customize or "",
+                    "page_bg": u.page_bg or "",
+                    "page_bg_status": getattr(u, "page_bg_status", "none") or "none",
+                    "role_tag": getattr(u, "role_tag", "") or "",
+                    "uid": u.uid if hasattr(u, "uid") else u.id,
+                })
+        elif ttype == "moment":
+            m = db.query(Moment).filter(Moment.id == tid).first()
+            if m:
+                info.update({
+                    "exists": True, "title": (m.title or (m.content or "")[:30]),
+                    "icon": m.avatar or "",
+                    "summary": (m.content or "")[:100],
+                    "link": "",
+                    "uploader_id": m.user_id or 0,
+                })
+        elif ttype == "comment":
+            c = db.query(Comment).filter(Comment.id == tid).first()
+            if c:
+                info.update({
+                    "exists": True, "title": (c.content or "")[:40],
+                    "icon": c.avatar or "",
+                    "summary": c.content or "",
+                    "uploader_id": c.user_id or 0,
+                })
+    except Exception as e:
+        info["error"] = str(e)
+    return info
+
+
 @router.get("/reports", summary="举报列表")
-def admin_reports(st: str = Query("pending"), db: Session = Depends(get_db),
+def admin_reports(st: str = Query("pending"), tt: str = Query(""),
+                  db: Session = Depends(get_db),
                   admin: User = Depends(get_current_admin)):
     q = db.query(Report)
     if st:
         q = q.filter(Report.status == st)
+    if tt:
+        q = q.filter(Report.target_type == tt)
     rows = q.order_by(Report.created_at.desc()).limit(300).all()
-    return [{"id": r.id, "target_type": r.target_type, "target_id": r.target_id,
-             "reason": r.reason or "", "detail": r.detail or "", "status": r.status,
-             "reporter_id": r.reporter_id, "created_at": r.created_at.isoformat() if r.created_at else ""}
-            for r in rows]
+    out = []
+    for r in rows:
+        reporter = db.query(User).filter(User.id == r.reporter_id).first()
+        out.append({
+            "id": r.id, "target_type": r.target_type, "target_id": r.target_id,
+            "reason": r.reason or "", "detail": r.detail or "", "status": r.status,
+            "reporter_id": r.reporter_id,
+            "reporter_name": ((reporter.nickname or reporter.username) if reporter else ""),
+            "reporter_avatar": (reporter.avatar if reporter else "") or "",
+            "target_info": _report_target_info(db, r.target_type, r.target_id),
+            "created_at": r.created_at.isoformat() if r.created_at else "",
+        })
+    return out
 
 # ==================== 举报处理 ====================
 @router.post("/reports/{rid}/handle", summary="处理举报（两态：无违规 / 有违规）")
@@ -617,6 +764,42 @@ def handle_report(rid: int, verdict: str = Query("clean"), db: Session = Depends
             if v == "violation":
                 db.delete(a)
 
+    elif r.target_type == "resource":
+        rsrc = db.query(ResourceItem).filter(ResourceItem.id == r.target_id).first()
+        if rsrc:
+            author_id = rsrc.uploader_id
+            title = (rsrc.name or "")[:20]
+            if v == "violation":
+                try:
+                    db.query(ResourceTip).filter(ResourceTip.resource_id == rsrc.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                try:
+                    db.query(ResourceUnlock).filter(ResourceUnlock.resource_id == rsrc.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                db.delete(rsrc)
+    elif r.target_type in ("user", "profile"):
+        u = db.query(User).filter(User.id == r.target_id).first()
+        if u:
+            author_id = u.id
+            title = (u.nickname or u.username or "")[:20]
+            if v == "violation":
+                u.page_bg = ""
+                u.page_bg_status = "rejected"
+                u.page_bg_reason = "因举报违规已被清除"
+                u.customize = ""
+    elif r.target_type == "comment":
+        cm = db.query(Comment).filter(Comment.id == r.target_id).first()
+        if cm:
+            author_id = cm.user_id
+            title = (cm.content or "")[:20]
+            if v == "violation":
+                try:
+                    db.query(CommentLike).filter(CommentLike.comment_id == cm.id).delete(synchronize_session=False)
+                except Exception:
+                    pass
+                db.delete(cm)
     r.status = "dismissed" if v == "clean" else "handled"
     r.handled_by = admin.id or 0
 
@@ -1147,16 +1330,18 @@ def admin_delete_tool(
 def admin_list_comments(
     keyword: Optional[str] = Query(None, description="按内容搜索"),
     moment_id: Optional[int] = Query(None),
+    st: Optional[str] = Query(None, description="pending/approved/all"),
     limit: int = Query(200, le=500),
     db: Session = Depends(get_db), admin: User = Depends(get_current_admin),
 ):
     q = db.query(Comment)
     if moment_id:
         q = q.filter(Comment.moment_id == moment_id)
+    if st and st != "all":
+        q = q.filter(Comment.status == st)
     if keyword:
         q = q.filter(Comment.content.like("%" + keyword + "%"))
     rows = q.order_by(Comment.created_at.desc()).limit(limit).all()
-    # 批量取用户昵称
     uids = list({c.user_id for c in rows})
     umap = {}
     if uids:
@@ -1169,9 +1354,28 @@ def admin_list_comments(
             "username": umap.get(c.user_id, ""),
             "content": c.content or "",
             "parent_id": c.parent_id,
+            "status": getattr(c, "status", "approved") or "approved",
             "created_at": c.created_at.isoformat() if c.created_at else "",
         })
     return out
+
+@router.post("/comments/{cid}/approve", summary="通过评论（管理员）")
+def admin_approve_comment(cid: int, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    c = db.query(Comment).filter(Comment.id == cid).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="评议不存在")
+    c.status = "approved"
+    db.commit()
+    return {"ok": True, "id": cid, "status": "approved"}
+
+@router.post("/comments/{cid}/reject", summary="驳回评论（管理员）")
+def admin_reject_comment(cid: int, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    c = db.query(Comment).filter(Comment.id == cid).first()
+    if not c:
+        raise HTTPException(status_code=404, detail="评论不存在")
+    c.status = "rejected"
+    db.commit()
+    return {"ok": True, "id": cid, "status": "rejected"}
 
 
 @router.delete("/comments/{comment_id}", summary="删除评论（管理员）")
@@ -1663,3 +1867,31 @@ def admin_resource_detail(rid: int,
         "created_at": r.created_at.isoformat() if r.created_at else "",
     }
 
+
+
+# ============ AVATAR_ADMIN_API：管理端头像审核 ============
+@router.get("/avatars/pending", summary="[管理端] 头像列表")
+def admin_avatars_pending(st: str = Query("pending"), limit: int = Query(100, le=300),
+                          db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    q = db.query(User).filter(User.avatar != "")
+    if st and st != "all":
+        q = q.filter(User.avatar_status == st)
+    rows = q.order_by(User.id.desc()).limit(limit).all()
+    return [{"user_id": u.id, "uid": u.uid or "", "username": u.username,
+             "nickname": u.nickname or u.username, "avatar": u.avatar or "",
+             "status": (getattr(u, "avatar_status", "") or "approved"),
+             "reason": (getattr(u, "avatar_review_reason", "") or "")} for u in rows]
+
+
+@router.post("/avatars/{user_id}/review", summary="[管理端] 审核头像")
+def admin_review_avatar(user_id: int, data: dict,
+                        db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    approve = bool(data.get("approve", True))
+    reason = (data.get("reason") or "").strip()[:200]
+    u.avatar_status = "approved" if approve else "rejected"
+    u.avatar_review_reason = "" if approve else reason
+    db.commit()
+    return {"ok": True, "user_id": u.id, "status": u.avatar_status}

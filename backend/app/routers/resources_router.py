@@ -12,6 +12,9 @@ from ..database import get_db
 from ..models import User, ResourceItem, ResourceTip, ResourceUnlock, BalanceLog, ResourceComment
 from ..deps import get_current_user, get_current_admin, get_current_user_optional
 from ..schemas import BaseModel
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
+from ..sec_hardening import validate_image, safe_filename  # SEC_UPLOAD_V1
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 router = APIRouter(prefix="/api/resources", tags=["资源中心"])
 
@@ -46,13 +49,20 @@ def _is_vip(u):
 
 
 def _save_image(file, folder, sub, max_bytes):
-    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
-    if ext not in ALLOWED_IMG_EXT:
-        raise HTTPException(status_code=400, detail="只支持 jpg/png/gif/webp/bmp 图片")
+    # SEC_UPLOAD_V1: 读取全部内容后按二进制头校验，完全丢弃原文件名
     data = file.file.read()
     if len(data) > max_bytes:
         raise HTTPException(status_code=400, detail="图片过大，最大 %d MB" % (max_bytes // 1024 // 1024))
-    name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
+    if len(data) < 16:
+        raise HTTPException(status_code=400, detail="文件内容为空或过小")
+    try:
+        real_ext = validate_image(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, real_ext = compress_image(data, real_ext)
+    # 安全文件名：时间戳 + UUID + 真实后缀，杜绝路径穿越
+    name = safe_filename(real_ext)
     with open(os.path.join(folder, name), "wb") as f:
         f.write(data)
     return "/uploads/%s/%s" % (sub, name)
@@ -87,7 +97,7 @@ def _res_out(r: ResourceItem, db: Session, current=None):
         "summary": r.summary,
         "description": r.description,
         "category": r.category,
-        "avatar": r.avatar or (up.avatar if up else ""),
+        "avatar": r.avatar or (pub_avatar(up) if up else ""),
         "cover": r.cover,
         "screenshots": _load_shots(r.screenshots),
         "res_type": r.res_type,
@@ -262,7 +272,7 @@ def resource_comments(rid: int, limit: int = Query(200, le=500),
             "resource_id": c.resource_id,
             "user_id": c.user_id,
             "nickname": (u.nickname or u.username) if u else "",
-            "avatar": (u.avatar or "") if u else "",
+            "avatar": pub_avatar(u),
             "content": c.content or "",
             "created_at": c.created_at,
         })

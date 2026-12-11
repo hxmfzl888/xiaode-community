@@ -1,5 +1,7 @@
 package com.xiaode.community.ui.mine
 
+import com.xiaode.community.ui.common.PhKind
+import com.xiaode.community.ui.common.KindPlaceholderFill
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +29,7 @@ import com.xiaode.community.ui.common.EmptyBox
 import com.xiaode.community.ui.common.LoadingBox
 import com.xiaode.community.ui.theme.BrandBlue
 import coil.compose.AsyncImage
+import com.xiaode.community.ui.theme.tr
 
 /** 我的频道：我加入的 / 我创建的 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,7 +51,7 @@ fun MyChannelsScreen(nav: NavController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("我的频道", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("title_channels")) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurface)
@@ -84,7 +88,7 @@ fun MyChannelsScreen(nav: NavController) {
                                 )
                             } else {
                                 Box(Modifier.size(48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                                    Text(ch.name.take(1), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                    KindPlaceholderFill(PhKind.CHANNEL)
                                 }
                             }
                             Spacer(Modifier.width(12.dp))
@@ -96,7 +100,7 @@ fun MyChannelsScreen(nav: NavController) {
                                         Text("审核中", fontSize = 10.sp, color = Color(0xFFFF9800))
                                     } else if (ch.status == "rejected") {
                                         Spacer(Modifier.width(6.dp))
-                                        Text("已驳回", fontSize = 10.sp, color = Color(0xFFF44336))
+                                        Text("已驳回", fontSize = 10.sp, color = Color(0xFFEF4444))
                                     }
                                 }
                                 if (ch.intro.isNotBlank()) {

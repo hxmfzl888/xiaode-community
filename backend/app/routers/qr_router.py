@@ -18,6 +18,7 @@ from ..database import get_db
 from ..models import User
 from ..auth import create_access_token
 from ..deps import get_current_user
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/qr", tags=["扫码登录"])
 
@@ -107,7 +108,7 @@ def qr_poll(code: str, db: Session = Depends(get_db)):
                 "id": u.id if u else 0,
                 "username": u.username if u else "",
                 "nickname": (u.nickname or u.username) if u else "",
-                "avatar": (u.avatar or "") if u else "",
+                "avatar": pub_avatar(u),
                 "uid": (u.uid or "") if u else "",
             },
         }

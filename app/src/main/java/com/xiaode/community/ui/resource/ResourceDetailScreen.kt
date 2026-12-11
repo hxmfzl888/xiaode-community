@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ import androidx.navigation.NavController
 import coil.compose.AsyncImage
 import com.xiaode.community.XiaodeApp
 import com.xiaode.community.data.*
+import com.xiaode.community.ui.common.shareToWeb
 import com.xiaode.community.ui.common.*
 import com.xiaode.community.ui.common.EntranceAnimation
 import kotlinx.coroutines.launch
@@ -43,9 +45,17 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
     var tipAmount by remember { mutableStateOf("5") }
     var viewing by remember { mutableStateOf<List<String>>(emptyList()) }
     var viewingIndex by remember { mutableIntStateOf(0) }
+    var reportOpen by remember { mutableStateOf(false) }
     // RES_COMMENT_V1: 评论
     var comments by remember { mutableStateOf<List<ResourceCommentOut>>(emptyList()) }
+    // DL_DIALOG_V339: 下载后「前往下载管理」弹窗状态
+    var showDlDialog by remember { mutableStateOf(false) }
+    var dlDialogName by remember { mutableStateOf("") }
+    // DL_CHOOSE_V339: 下载方式选择
+    var showDlChoose by remember { mutableStateOf(false) }
+    var dlChooseUrl by remember { mutableStateOf("") }
     var commentText by remember { mutableStateOf("") }
+    var cmtDlgOpen by remember { mutableStateOf(false) }
     val myId = XiaodeApp.store.currentUserJson?.let {
         com.xiaode.community.ui.square.extractId(it)
     } ?: 0
@@ -66,11 +76,72 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
         loadComments()
     }
 
+    // DL_CHOOSE_V339: 下载方式选择
+    if (showDlChoose) {
+        com.xiaode.community.ui.common.DlChooseDialog(
+            fileName = dlDialogName,
+            url = dlChooseUrl,
+            onDismiss = { showDlChoose = false },
+            onLocal = {
+                try {
+                    com.xiaode.community.data.DownloadCore.start(
+                        ctx = ctx,
+                        url = dlChooseUrl,
+                        fileName = dlDialogName,
+                        title = (r?.name ?: "资源"),
+                        kind = "file",
+                    )
+                    showDlDialog = true
+                } catch (e: Exception) {
+                    scope.launch { snackbar.showSnackbar("下载失败：" + (e.message ?: "未知错误")) }
+                }
+            },
+            onBrowser = {
+                try {
+                    val i = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(dlChooseUrl)
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(android.content.Intent.createChooser(i, "选择浏览器"))
+                } catch (e: Exception) {
+                    scope.launch { snackbar.showSnackbar("没有可用的浏览器") }
+                }
+            },
+        )
+    }
+    // DL_DIALOG_V339: 下载后弹「前往下载管理」
+    if (showDlDialog) {
+        com.xiaode.community.ui.common.DlStartDialog(
+            fileName = dlDialogName,
+            onDismiss = { showDlDialog = false },
+            onGoManager = {
+                showDlDialog = false
+                nav.navigate("downloads")
+            },
+        )
+    }
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("资源详情", fontWeight = FontWeight.Bold) },
+                actions = {
+                    // SHARE_WEB_V1: 分享到网页版
+                    IconButton(onClick = {
+                        shareToWeb(ctx, "社区文件资源", isFile = true)
+                    }) {
+                        Icon(
+                            Icons.Filled.Share, "分享",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { reportOpen = true }) {
+                        Icon(
+                            Icons.Filled.Flag, "举报",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(
@@ -90,7 +161,7 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
             if (res != null) {
                 Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
@@ -128,17 +199,11 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
                                                 if (u.isBlank()) {
                                                     snackbar.showSnackbar("该资源暂无下载地址")
                                                 } else {
-                                                    try {
-                                                        ctx.startActivity(
-                                                            android.content.Intent(
-                                                                android.content.Intent.ACTION_VIEW,
-                                                                android.net.Uri.parse(u),
-                                                            )
-                                                        )
-                                                    } catch (e: Exception) {
-                                                        copyText(ctx, u)
-                                                    }
-                                                }
+                                                    // DL_CHOOSE_V339: 先让用户选「本地下载」还是「浏览器下载」
+                                                    dlChooseUrl = com.xiaode.community.data.ApiClient.absUrl(u)
+                                                    dlDialogName = buildResFileName(u, res?.name)
+                                                    showDlChoose = true
+                                            }
                                             }
                                             is ApiResult.Err -> snackbar.showSnackbar(x.message)
                                         }
@@ -430,6 +495,7 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
                 },
                 myId = myId,
                 title = "全部评论",
+                onInputClick = { cmtDlgOpen = true },
             )
 
             item {
@@ -472,6 +538,23 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
         }
     }
 
+    // REPORT_RES: 资源举报弹窗
+    if (reportOpen) {
+        com.xiaode.community.ui.square.ReportDialog(
+            onDismiss = { reportOpen = false },
+            onSubmit = { reason, detail ->
+                reportOpen = false
+                scope.launch {
+                    when (val rr = safeCall {
+                        Repo.api.report(ReportIn("resource", rid, reason, detail))
+                    }) {
+                        is ApiResult.Ok -> snackbar.showSnackbar("举报已提交，我们会尽快处理")
+                        is ApiResult.Err -> snackbar.showSnackbar(rr.message)
+                    }
+                }
+            },
+        )
+    }
     if (showTip) {
         AlertDialog(
             onDismissRequest = { showTip = false },
@@ -539,6 +622,28 @@ fun ResourceDetailScreen(nav: NavController, rid: Int) {
         )
     }
 
+    // RES_CMT_DLG: 独立评论弹窗
+    if (cmtDlgOpen) {
+        com.xiaode.community.ui.common.CommentDialog(
+            onDismiss = { cmtDlgOpen = false },
+            onSend = { text, _ ->
+                val txt = text.trim()
+                if (txt.isNotBlank()) {
+                    cmtDlgOpen = false
+                    scope.launch {
+                        when (val r2 = safeCall { Repo.api.addResourceComment(rid, ResourceCommentIn(txt)) }) {
+                            is ApiResult.Ok -> {
+                                commentText = ""
+                                snackbar.showSnackbar("评论已发布")
+                                loadComments()
+                            }
+                            is ApiResult.Err -> snackbar.showSnackbar(r2.message)
+                        }
+                    }
+                }
+            },
+        )
+    }
     if (viewing.isNotEmpty()) {
         com.xiaode.community.ui.common.ImageViewerDialog(
             viewing, viewingIndex, { viewing = emptyList() }, allowDownload = true,
@@ -567,4 +672,36 @@ private fun copyText(ctx: android.content.Context, text: String) {
     val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
     cm.setPrimaryClip(android.content.ClipData.newPlainText("text", text))
     android.widget.Toast.makeText(ctx, "链接已复制到剪贴板", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+
+/**
+ * RES_LOCAL_DL: 从下载地址推导一个合适的文件名
+ * 优先用 URL 里的原始文件名；拿不到就用资源标题 + 推断扩展名
+ */
+private fun buildResFileName(url: String, resName: String?): String {
+    val clean = url.substringBefore('?').substringBefore('#')
+    val last = clean.substringAfterLast('/')
+    val hasExt = last.contains('.') && last.substringAfterLast('.').length in 1..5
+    if (last.isNotBlank() && hasExt) return last
+    // 从内容类型/地址推断扩展名
+    val ext = when {
+        url.contains(".zip", true) -> ".zip"
+        url.contains(".rar", true) -> ".rar"
+        url.contains(".7z", true) -> ".7z"
+        url.contains(".apk", true) -> ".apk"
+        url.contains(".pdf", true) -> ".pdf"
+        url.contains(".docx", true) -> ".docx"
+        url.contains(".doc", true) -> ".doc"
+        url.contains(".xlsx", true) -> ".xlsx"
+        url.contains(".mp4", true) -> ".mp4"
+        url.contains(".mp3", true) -> ".mp3"
+        url.contains(".jpg", true) || url.contains(".jpeg", true) -> ".jpg"
+        url.contains(".png", true) -> ".png"
+        else -> ".bin"
+    }
+    val base = (resName ?: "").ifBlank { "resource_" + System.currentTimeMillis() }
+        .replace(Regex("""[\\/:*?"<>|]"""), "_")
+        .take(60)
+    return base + ext
 }

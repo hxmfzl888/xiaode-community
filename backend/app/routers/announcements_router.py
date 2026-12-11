@@ -28,6 +28,25 @@ def list_announcements(
     return rows
 
 
+@router.get("/pinned", response_model=List[AnnouncementOut], summary="全站置顶列表（首页跑马灯）")
+def list_pinned(
+    limit: int = Query(10, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    """PINNED_V1: 首页「全站置顶」跑马灯数据源。
+    只返回管理员勾选了 is_pinned 的公告，按时间倒序。
+    说明：这个路径必须放在 /{aid} 之类的动态路由之前，否则会被吃掉。
+    """
+    rows = (
+        db.query(Announcement)
+        .filter(Announcement.is_pinned == True)  # noqa: E712
+        .order_by(Announcement.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+    return rows
+
+
 @router.post("", response_model=AnnouncementOut, summary="发布公告（仅管理员）")
 def create_announcement(
     data: AnnouncementIn,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,6 +21,7 @@ import androidx.navigation.NavController
 import com.xiaode.community.data.*
 import com.xiaode.community.ui.common.EmptyBox
 import com.xiaode.community.ui.common.EntranceAnimation
+import com.xiaode.community.ui.theme.tr
 
 /** 我上传的资源（含审核状态） */
 @Composable
@@ -41,7 +43,7 @@ fun ResourceMineScreen(nav: NavController) {
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("我的资源", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("title_res_mine")) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(
@@ -83,7 +85,7 @@ fun ResourceMineScreen(nav: NavController) {
                     items(items, key = { it.id }) { r ->
                         EntranceAnimation(key = r.id, offsetY = -14) {
                             Box {
-                                ResourceCard(r) { nav.navigate("resource_detail/" + r.id) }
+                                ResourceCard(r, onClick = { nav.navigate("resource_detail/" + r.id) })
                                 // 状态角标
                                 Box(
                                     Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 16.dp)

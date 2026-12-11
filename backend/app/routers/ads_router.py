@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Ad, Faq
 from ..deps import get_current_admin
+from ..sec_hardening import validate_image, safe_filename  # SEC_UPLOAD_V1
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 router = APIRouter(prefix="/api", tags=["广告和客服"])
 
@@ -20,13 +22,19 @@ MAX_AD_BYTES = 5 * 1024 * 1024
 
 
 def _save_ad_image(file):
-    ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else ""
-    if ext not in ALLOWED_IMG_EXT:
-        raise HTTPException(status_code=400, detail="只支持 jpg/png/gif/webp/bmp 图片")
+    # SEC_UPLOAD_V1: 二进制头校验 + 安全重命名
     data = file.file.read()
     if len(data) > MAX_AD_BYTES:
         raise HTTPException(status_code=400, detail="图片过大，最大 5MB")
-    name = "%s_%s.%s" % (datetime.now().strftime("%Y%m%d%H%M%S"), uuid.uuid4().hex[:8], ext)
+    if len(data) < 16:
+        raise HTTPException(status_code=400, detail="文件内容为空或过小")
+    try:
+        real_ext = validate_image(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, real_ext = compress_image(data, real_ext)
+    name = safe_filename(real_ext)
     with open(os.path.join(AD_DIR, name), "wb") as f:
         f.write(data)
     return "/uploads/ads/%s" % name

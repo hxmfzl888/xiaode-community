@@ -87,13 +87,13 @@ async def chat(data: ChatIn, current: User = Depends(get_current_user)):
             "temperature": 0.7,
             "top_p": 0.9,
             "repeat_penalty": 1.1,
-            "num_predict": 220,
+            "num_predict": 300,  # AI_TIMEOUT_V2
         },
     }
 
     if not data.stream:
         try:
-            async with httpx.AsyncClient(timeout=90.0) as cli:
+            async with httpx.AsyncClient(timeout=240.0) as cli:  # AI_TIMEOUT_V2
                 r = await cli.post(OLLAMA_URL, json=payload)
                 if r.status_code != 200:
                     raise HTTPException(status_code=502, detail="小德走神了，稍后再试")
@@ -112,7 +112,7 @@ async def chat(data: ChatIn, current: User = Depends(get_current_user)):
 
     async def gen():
         try:
-            async with httpx.AsyncClient(timeout=90.0) as cli:
+            async with httpx.AsyncClient(timeout=240.0) as cli:  # AI_TIMEOUT_V2
                 async with cli.stream("POST", OLLAMA_URL, json=payload) as resp:
                     if resp.status_code != 200:
                         yield "data: " + json.dumps({"error": "小德走神了"}, ensure_ascii=False) + "\n\n"

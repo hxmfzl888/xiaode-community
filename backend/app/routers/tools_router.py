@@ -9,6 +9,8 @@ from ..database import get_db
 from ..models import User, Tool
 from ..deps import get_current_user, get_current_admin, get_current_user_optional
 from ..schemas import ToolCreateIn, ToolOut
+from ..sec_hardening import validate_image, safe_filename  # SEC_UPLOAD_V1
+from app.img_compress import compress_image  # APP_IMG_COMPRESS_V1
 
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -78,14 +80,19 @@ def pending_tools(db: Session = Depends(get_db), current: User = Depends(get_cur
 
 @router.post("/upload_cover")
 def upload_cover(file: UploadFile = File(...), current: User = Depends(get_current_user)):
-    fn = file.filename or ""
-    ext = fn.rsplit(".", 1)[-1].lower() if "." in fn else ""
-    if ext not in ALLOWED_IMG_EXT:
-        raise HTTPException(status_code=400, detail="unsupported image type")
+    # SEC_UPLOAD_V1: 二进制头校验 + 安全重命名
     data = file.file.read()
     if len(data) > MAX_COVER_BYTES:
         raise HTTPException(status_code=400, detail="image too large")
-    fname = uuid.uuid4().hex + "." + ext
+    if len(data) < 16:
+        raise HTTPException(status_code=400, detail="文件内容为空或过小")
+    try:
+        real_ext = validate_image(data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    # APP_IMG_COMPRESS_V1: 超过 1MB 自动压缩（GIF 跳过）
+    data, real_ext = compress_image(data, real_ext)
+    fname = safe_filename(real_ext)
     with open(os.path.join(TOOL_DIR, fname), "wb") as f:
         f.write(data)
     return {"ok": True, "url": "/uploads/tools/" + fname}

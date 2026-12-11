@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,6 +25,7 @@ import androidx.navigation.NavController
 import com.xiaode.community.data.*
 import com.xiaode.community.ui.common.*
 import com.xiaode.community.ui.theme.BrandBlue
+import com.xiaode.community.ui.theme.tr
 
 /** 小德答疑：预设问答（置顶优先），点击展开答案 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,7 +48,7 @@ fun SupportScreen(nav: NavController) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("小德答疑", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("title_support")) },
                 navigationIcon = {
                     IconButton(onClick = { nav.popBackStack() }) {
                         Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -80,7 +82,7 @@ fun SupportScreen(nav: NavController) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (f.pinned) {
                                         Text("置顶", fontSize = 10.sp, color = Color.White,
-                                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFF44336)).padding(horizontal = 5.dp, vertical = 1.dp))
+                                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Color(0xFFEF4444)).padding(horizontal = 5.dp, vertical = 1.dp))
                                         Spacer(Modifier.width(6.dp))
                                     }
                                     Text(f.question, fontWeight = FontWeight.Medium, fontSize = 14.5.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))

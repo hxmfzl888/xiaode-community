@@ -7,7 +7,9 @@ from jose import JWTError, jwt
 from passlib.context import CryptContext
 
 # ⚠️ 正式部署务必改成随机的环境变量密钥，不要用默认值
-SECRET_KEY = os.environ.get("XIAODE_SECRET_KEY", "change-me-please-xiaode-calendar-secret")
+SECRET_KEY = os.environ.get("XIAODE_SECRET_KEY", "")
+if not SECRET_KEY:
+    raise RuntimeError("必须设置环境变量 XIAODE_SECRET_KEY（随机长字符串）")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_DAYS = 30
 

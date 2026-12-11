@@ -1,5 +1,6 @@
 package com.xiaode.community.ui.square
 
+import com.xiaode.community.ui.common.QfToast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xiaode.community.XiaodeApp
@@ -29,6 +30,8 @@ data class SquareUiState(
     val error: String? = null,
     val ads: List<AdOut> = emptyList(),
     val announcements: List<AnnouncementOut> = emptyList(),
+    // PINNED_VM_V2: 全站置顶（首页跑马灯，照搬清社）
+    val pinned: List<AnnouncementOut> = emptyList(),
     val activeTag: String = "",                 // v2.1 标签筛选（空=全部）
 )
 
@@ -84,10 +87,20 @@ class SquareViewModel : ViewModel() {
 
     // ---------- 帖子流 ----------
     fun refresh() {
+        refreshToken = System.currentTimeMillis().toString()   // REFRESH_TOKEN_V1: 换一批
         offset = 0
         _ui.value = _ui.value.copy(refreshing = true, hasMore = true)
         loadAnnouncements()
         loadPage(reset = true)
+    }
+
+    // LOCAL_SHOW_V1: 发帖成功后本地立即插入（审核通过前先给自己看）
+    fun addLocalMoment(m: com.xiaode.community.data.MomentOut) {
+        val cur = _ui.value.moments
+        if (cur.any { it.id == m.id }) return
+        _ui.value = _ui.value.copy(
+            moments = listOf(m.copy(status = "pending")) + cur
+        )
     }
 
     fun loadMore() {
@@ -96,30 +109,62 @@ class SquareViewModel : ViewModel() {
         loadPage(reset = false)
     }
 
+    // REFRESH_TOKEN_V1: 每次刷新换个新令牌，让后端换一批推荐
+    private var refreshToken: String = System.currentTimeMillis().toString()
+
+    // READ_TRACK_V1: 本地已读集合（RECO_V12 双保险）
+    // 后端有 moment_reads 表兜底，这里再传一份 exclude，避免跨设备不同步
+    private val readIds = linkedSetOf<Int>()
+
+    /** 记录帖子已读（打开详情时调用） */
+    fun markRead(momentId: Int) {
+        if (momentId <= 0) return
+        if (!readIds.add(momentId)) return      // 已记录过，不重复上报
+        viewModelScope.launch {
+            runCatching {
+                api.reportMomentRead(momentId.toString())
+            }
+        }
+    }
+
+
     private fun loadPage(reset: Boolean) {
         viewModelScope.launch {
-            _ui.value = _ui.value.copy(loading = true)
-            val cid = _ui.value.activeChannelId
-            val tag = _ui.value.activeTag
-            val res = if (cid == 0) {
-                safeCall { api.moments(pageSize, offset, tag) }
-            } else {
-                safeCall { api.channelMoments(cid, pageSize, offset, tag) }
-            }
-            when (res) {
-                is ApiResult.Ok -> {
-                    val list = res.data
-                    val merged = (if (reset) list else _ui.value.moments + list)
-                        .distinctBy { it.id }   // 防止重复 id 造成 LazyColumn key 冲突崩溃
-                    offset += list.size
-                    _ui.value = _ui.value.copy(
-                        loading = false, refreshing = false,
-                        moments = merged, hasMore = list.size >= pageSize,
-                    )
+            // REFRESH_STUCK_FIX_V1: 用 try/finally 保证 loading/refreshing 一定复位，
+            // 避免任何异常导致下拉刷新永久转圈。
+            try {
+                _ui.value = _ui.value.copy(loading = true)
+                val cid = _ui.value.activeChannelId
+                val tag = _ui.value.activeTag
+                // REFRESH_HARD_FIX_V1: 网络请求加 10 秒硬超时，
+                // 避免弱网/后端卡住时下拉刷新无限转圈（用户反馈「一直转、数据不回来」）
+                val res = kotlinx.coroutines.withTimeoutOrNull(10000L) {
+                    if (cid == 0) {
+                        safeCall { api.moments(pageSize, offset, tag, refreshToken) }
+                    } else {
+                        safeCall { api.channelMoments(cid, pageSize, offset, tag, refreshToken) }
+                    }
+                } ?: ApiResult.Err(408, "网络超时，请下拉重试")
+                when (res) {
+                    is ApiResult.Ok -> {
+                        val list = res.data
+                        val merged = (if (reset) list else _ui.value.moments + list)
+                            .distinctBy { it.id }   // 防止重复 id 造成 LazyColumn key 冲突崩溃
+                        offset += list.size
+                        _ui.value = _ui.value.copy(
+                            moments = merged, hasMore = list.size >= pageSize,
+                        )
+                    }
+                    is ApiResult.Err -> {
+                        _ui.value = _ui.value.copy(error = res.message)
+                    }
                 }
-                is ApiResult.Err -> {
-                    _ui.value = _ui.value.copy(loading = false, refreshing = false, error = res.message)
-                }
+            } catch (e: Throwable) {
+                // 任何意外都吞掉，绝不让刷新状态卡死
+                _ui.value = _ui.value.copy(error = "加载失败，请下拉重试")
+            } finally {
+                // 关键：无论成功失败，状态一定复位
+                _ui.value = _ui.value.copy(loading = false, refreshing = false)
             }
         }
     }
@@ -169,7 +214,10 @@ class SquareViewModel : ViewModel() {
                         toast = "已删除",
                     )
                 }
-                is ApiResult.Err -> _ui.value = _ui.value.copy(toast = r.message)
+                is ApiResult.Err -> {
+                    QfToast.fail("发帖失败", r.message)
+                    _ui.value = _ui.value.copy(toast = "")
+                }
             }
         }
     }
@@ -180,7 +228,8 @@ class SquareViewModel : ViewModel() {
             val body = MomentCreateIn(content = content, images = images, channelId = channelId)
             when (val r = safeCall { api.createMoment(body) }) {
                 is ApiResult.Ok -> {
-                    _ui.value = _ui.value.copy(toast = "发布成功，审核通过后展示")
+                    QfToast.ok("发帖成功，审核通过后展示")
+                    _ui.value = _ui.value.copy(toast = "")
                     onDone()
                     refresh()
                 }
@@ -232,6 +281,12 @@ class SquareViewModel : ViewModel() {
         viewModelScope.launch {
             when (val r = safeCall { api.announcements() }) {
                 is ApiResult.Ok -> _ui.value = _ui.value.copy(announcements = r.data)
+                is ApiResult.Err -> {}
+            }
+
+            // PINNED_VM_V2: 全站置顶单独拉（失败不影响公告）
+            when (val r2 = safeCall { api.announcementsPinned() }) {
+                is ApiResult.Ok -> _ui.value = _ui.value.copy(pinned = r2.data)
                 is ApiResult.Err -> {}
             }
         }

@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,7 +72,7 @@ fun AboutScreen(nav: NavController) {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp)) {
                     Text(if (hasNew) "发现新版本 v$latest" else "已是最新版本", fontWeight = FontWeight.Bold, fontSize = 15.sp,
-                        color = if (hasNew) Color(0xFFF44336) else Color(0xFF4CAF50))
+                        color = if (hasNew) Color(0xFFEF4444) else Color(0xFF4CAF50))
                     val cl = info?.changelog
                     if (!cl.isNullOrBlank()) {
                         Spacer(Modifier.height(10.dp))
@@ -114,7 +115,7 @@ fun AboutScreen(nav: NavController) {
                             .clickable {
                                 try {
                                     ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://api.delai.fun/terms"))
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://api.example.com/terms"))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                     )
                                 } catch (e: Exception) { }
@@ -154,7 +155,7 @@ fun AboutScreen(nav: NavController) {
                             .clickable {
                                 try {
                                     ctx.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://api.delai.fun/web"))
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://api.example.com/web"))
                                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                                     )
                                 } catch (e: Exception) { }
@@ -208,52 +209,5 @@ fun isNewer(a: String, b: String): Boolean {
     return false
 }
 
-/** v9.0 强制更新弹窗：全屏遮罩，阻止继续使用，必须更新 */
-@Composable
-fun ForceUpdateDialog(info: VersionInfo?, currentVersion: String) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = { /* 不可取消 */ },
-        properties = androidx.compose.ui.window.DialogProperties(
-            dismissOnBackPress = false, dismissOnClickOutside = false,
-        ),
-    ) {
-        androidx.compose.material3.Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
-            androidx.compose.foundation.layout.Column(
-                androidx.compose.ui.Modifier.padding(22.dp),
-                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-            ) {
-                androidx.compose.material3.Icon(
-                    androidx.compose.material.icons.Icons.Filled.ArrowBack, null,
-                    tint = Color(0xFFF44336),
-                    modifier = androidx.compose.ui.Modifier.size(0.dp),
-                )
-                Text("需要更新", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Color(0xFFF44336))
-                androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(10.dp))
-                Text(
-                    "当前版本 v$currentVersion 已停止服务，请更新到 v${info?.latestVersion ?: ""} 后继续使用。",
-                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val cl = info?.changelog
-                if (!cl.isNullOrBlank()) {
-                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(10.dp))
-                    Text("更新内容", fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(4.dp))
-                    Text(cl, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(18.dp))
-                androidx.compose.material3.Button(
-                    onClick = {
-                        val url = info?.downloadUrl
-                        if (!url.isNullOrBlank()) {
-                            try { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                            catch (e: Exception) { }
-                        }
-                    },
-                    modifier = androidx.compose.ui.Modifier.fillMaxWidth().height(46.dp),
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                ) { Text("立即更新") }
-            }
-        }
-    }
-}
+// IOS_POPUP_V1: 旧 ForceUpdateDialog 已移除，改用 IosPopup.kt 中的仿 iOS 版本
+

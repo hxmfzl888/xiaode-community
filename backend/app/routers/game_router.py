@@ -25,6 +25,7 @@ from jose import jwt, JWTError
 from ..database import get_db
 from ..models import User
 from ..auth import hash_password, verify_password, SECRET_KEY, ALGORITHM
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api", tags=["game"])
 
@@ -72,7 +73,7 @@ def _player_dict(u: User) -> dict:
         "nickname": u.nickname or u.username,
         "level": _level(u),
         "exp": u.exp or 0,
-        "avatar": u.avatar or "",
+        "avatar": pub_avatar(u),
         "is_vip": bool(u.vip_expire and u.vip_expire > datetime.utcnow()),
         "vip_expire": u.vip_expire.isoformat() if u.vip_expire else "",
     }
@@ -194,4 +195,4 @@ def game_avatar(authorization: str = Header(default=""),
     u = db.query(User).filter(User.id == uid).first()
     if not u:
         return fail(1005, "用户不存在")
-    return ok({"avatar": u.avatar or "", "nickname": u.nickname or u.username}, "ok")
+    return ok({"avatar": pub_avatar(u), "nickname": u.nickname or u.username}, "ok")

@@ -8,6 +8,7 @@ from sqlalchemy import text
 from ..database import get_db
 from ..models import User
 from ..deps import get_current_user
+from ..avatar_guard import pub_avatar  # AVATAR_REVIEW_V1
 
 router = APIRouter(prefix="/api/vip", tags=["会员"])
 
@@ -59,6 +60,8 @@ def _vip_out(u: User, db: Session = None):
         "vip_expire": u.vip_expire.isoformat() if u.vip_expire else "",
         "balance": u.balance or 0,
         "page_bg": u.page_bg or "",
+        "page_bg_status": getattr(u, "page_bg_status", "none") or "none",
+        "page_bg_reason": getattr(u, "page_bg_reason", "") or "",
         "chat_bubble": u.chat_bubble or "",
         "plans": plans,
     }
@@ -110,11 +113,9 @@ def buy_vip(data: dict, db: Session = Depends(get_db), current: User = Depends(g
     return _vip_out(current, db)
 
 
-@router.post("/upload_bg", summary="上传整页背景图（不压缩，会员专属）")
+@router.post("/upload_bg", summary="上传整页背景图（不压缩，全体用户可用）")
 def upload_bg(file: UploadFile = File(...), db: Session = Depends(get_db),
               current: User = Depends(get_current_user)):
-    if not is_vip(current):
-        raise HTTPException(status_code=403, detail="会员专属功能")
     ext = (file.filename or "").rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
     if ext not in {"jpg", "jpeg", "png", "gif", "webp", "bmp"}:
         raise HTTPException(status_code=400, detail="不支持的图片格式")
@@ -127,13 +128,18 @@ def upload_bg(file: UploadFile = File(...), db: Session = Depends(get_db),
         f.write(data)   # 原图保存，不压缩
     url = "/uploads/vipbg/%s" % name
     current.page_bg = url
+    current.page_bg_status = "pending"   # 待审核
+    current.page_bg_reason = ""
     db.commit()
-    return {"ok": True, "url": url}
+    return {"ok": True, "url": url, "status": "pending",
+            "msg": "背景图已提交，等待管理员审核通过后生效"}
 
 
 @router.delete("/bg", summary="移除整页背景")
 def del_bg(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
     current.page_bg = ""
+    current.page_bg_status = "none"
+    current.page_bg_reason = ""
     db.commit()
     return {"ok": True}
 
@@ -160,3 +166,52 @@ def bubbles():
         {"key": "forest", "name": "森林绿"},
         {"key": "purple", "name": "梦幻紫"},
     ]
+
+# ================== 背景图审核（管理员） ==================
+def _need_admin(current: User):
+    g = (getattr(current, "group", "") or "").lower()
+    if g not in {"administrator", "editor", "admin"} and not getattr(current, "is_admin", False):
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+
+def _bg_item(u: User):
+    return {
+        "uid": u.id, "username": u.username or "", "nickname": u.nickname or u.username or "",
+        "avatar": pub_avatar(u), "page_bg": u.page_bg or "",
+        "page_bg_status": getattr(u, "page_bg_status", "none") or "none",
+        "page_bg_reason": getattr(u, "page_bg_reason", "") or "",
+        "is_vip": is_vip(u),
+    }
+
+@router.get("/bg/list", summary="背景图审核列表（管理员）")
+def bg_list(status: str = "pending", db: Session = Depends(get_db),
+            current: User = Depends(get_current_user)):
+    _need_admin(current)
+    q = db.query(User).filter(User.page_bg != "")
+    if status and status != "all":
+        q = q.filter(User.page_bg_status == status)
+    rows = q.order_by(User.id.desc()).limit(200).all()
+    return {"items": [_bg_item(u) for u in rows], "total": len(rows)}
+
+@router.post("/bg/{uid}/approve", summary="通过背景图（管理员）")
+def bg_approve(uid: int, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
+    _need_admin(current)
+    u = db.query(User).filter(User.id == uid).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    u.page_bg_status = "approved"
+    u.page_bg_reason = ""
+    db.commit()
+    return {"ok": True}
+
+@router.post("/bg/{uid}/reject", summary="驳回背景图（管理员）")
+def bg_reject(uid: int, data: dict = None, db: Session = Depends(get_db),
+              current: User = Depends(get_current_user)):
+    _need_admin(current)
+    u = db.query(User).filter(User.id == uid).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    reason = str((data or {}).get("reason", "") or "")[:200]
+    u.page_bg_status = "rejected"
+    u.page_bg_reason = reason
+    db.commit()
+    return {"ok": True}

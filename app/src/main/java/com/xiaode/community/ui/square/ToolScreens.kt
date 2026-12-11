@@ -1,6 +1,9 @@
 package com.xiaode.community.ui.square
 
 
+import com.xiaode.community.ui.common.PhKind
+import com.xiaode.community.ui.common.KindPlaceholderFill
+import com.xiaode.community.ui.common.QfToast
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -9,6 +12,9 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,7 +105,7 @@ fun ToolRow(t: ToolOut, onClick: () -> Unit) {
                 Modifier.size(52.dp).clip(RoundedCornerShape(13.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center,
             ) {
-                if (t.cover.isBlank()) Text(t.name.take(1), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                if (t.cover.isBlank()) KindPlaceholderFill(PhKind.TOOL)
                 else AsyncImage(
                     model = ApiClient.absUrl(t.cover), contentDescription = null,
                     contentScale = ContentScale.Crop,
@@ -230,66 +237,289 @@ fun ToolUploadScreen(nav: NavController) {
     }
 
 
+    // ==================== TOOL_UPLOAD_V2 上传工具页（重做 UI）====================
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("上传工具", fontWeight = FontWeight.Bold) },
-                navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurfaceVariant) } },
-                actions = {
-                    Button(
-                        onClick = {
-                            if (name.isBlank()) { scope.launch { snackbar.showSnackbar("请填写工具名称") }; return@Button }
-                            if (!url.startsWith("http")) { scope.launch { snackbar.showSnackbar("网址需以 http 开头") }; return@Button }
-                            submitting = true
-                            scope.launch {
-                                when (val r = safeCall { Repo.api.createTool(ToolCreateIn(name.trim(), cover, intro.trim(), url.trim())) }) {
-                                    is ApiResult.Ok -> { snackbar.showSnackbar("提交成功，等待审核"); nav.popBackStack() }
-                                    is ApiResult.Err -> snackbar.showSnackbar(r.message)
-                                }
-                                submitting = false
-                            }
-                        },
-                        enabled = !submitting,
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = BrandBlue),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                    ) { Text(if (submitting) "提交中…" else "提交", fontWeight = FontWeight.Bold) }
+                navigationIcon = {
+                    IconButton(onClick = { nav.popBackStack() }) {
+                        Icon(Icons.Filled.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurface)
+                    }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface, titleContentColor = MaterialTheme.colorScheme.onSurface),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp)) {
-            Surface(shape = RoundedCornerShape(16.dp), color = Color.White, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp),
+        ) {
+            Spacer(Modifier.height(6.dp))
+
+            // ── 顶部提示条 ──
+            Row(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(BrandBlue.copy(alpha = 0.08f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Info, null, tint = BrandBlue, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "提交后需审核，通过后会展示在「工具」板块",
+                    fontSize = 12.sp, color = BrandBlue,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+
+            // ── 卡片1：封面 ──
+            ToolUploadCard(title = "工具封面", icon = Icons.Filled.Image) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        Modifier.size(96.dp).clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable {
+                                picker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
                         contentAlignment = Alignment.Center,
                     ) {
                         if (cover.isBlank()) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Icon(Icons.Filled.AddPhotoAlternate, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                                Text("封面图", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                                Icon(
+                                    Icons.Filled.AddPhotoAlternate, null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text("上传封面", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
                             }
-                        } else AsyncImage(
-                            model = ApiClient.absUrl(cover), contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(88.dp).clip(RoundedCornerShape(16.dp)),
-                        )
+                        } else {
+                            AsyncImage(
+                                model = ApiClient.absUrl(cover), contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(14.dp)),
+                            )
+                        }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("工具名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("网站地址（如 https://xxx.com）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = intro, onValueChange = { intro = it }, label = { Text("简介") }, modifier = Modifier.fillMaxWidth().heightIn(min = 90.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (cover.isBlank()) "建议方图，尺寸 512×512" else "封面已上传",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "清晰封面能提升点击率",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (cover.isNotBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "点击图片可更换",
+                                fontSize = 11.sp, color = BrandBlue,
+                                modifier = Modifier.clickable {
+                                    picker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            )
+                        }
+                    }
                 }
             }
+
             Spacer(Modifier.height(12.dp))
-            Text("提交后需审核，通过后展示在「工具」板块", fontSize = 12.sp, color = Color(0xFF9A9FB0))
+
+            // ── 卡片2：基本信息 ──
+            ToolUploadCard(title = "基本信息", icon = Icons.Filled.Edit) {
+                ToolField(
+                    label = "工具名称",
+                    required = true,
+                    value = name,
+                    onChange = { name = it.take(30) },
+                    placeholder = "例如：在线图片压缩",
+                    counter = "${name.length}/30",
+                )
+                Spacer(Modifier.height(14.dp))
+                ToolField(
+                    label = "工具简介",
+                    required = false,
+                    value = intro,
+                    onChange = { intro = it.take(100) },
+                    placeholder = "一句话说明这个工具能做什么",
+                    singleLine = false,
+                    minHeight = 76.dp,
+                    counter = "${intro.length}/100",
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ── 卡片3：网站地址 ──
+            ToolUploadCard(title = "网站地址", icon = Icons.Filled.Link) {
+                ToolField(
+                    label = "网址",
+                    required = true,
+                    value = url,
+                    onChange = { url = it },
+                    placeholder = "https://example.com",
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val okUrl = url.startsWith("http://") || url.startsWith("https://")
+                    Icon(
+                        if (okUrl) Icons.Filled.CheckCircle else Icons.Filled.Info, null,
+                        tint = if (okUrl) Color(0xFF2BB673) else Color(0xFF9A9FB0),
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        if (url.isBlank()) "需以 http:// 或 https:// 开头"
+                        else if (okUrl) "地址格式正确" else "地址需以 http:// 或 https:// 开头",
+                        fontSize = 11.5.sp,
+                        color = if (url.isBlank()) Color(0xFF9A9FB0)
+                        else if (okUrl) Color(0xFF2BB673) else Color(0xFFEF4444),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // ── 提交大按钮 ──
+            Button(
+                onClick = submit@{
+                    if (name.isBlank()) {
+                        scope.launch { snackbar.showSnackbar("请填写工具名称") }; return@submit
+                    }
+                    if (!url.startsWith("http")) {
+                        scope.launch { snackbar.showSnackbar("网址需以 http:// 或 https:// 开头") }; return@submit
+                    }
+                    submitting = true
+                    scope.launch {
+                        when (val r = safeCall {
+                            Repo.api.createTool(ToolCreateIn(name.trim(), cover, intro.trim(), url.trim()))
+                        }) {
+                            is ApiResult.Ok -> {
+                                snackbar.showSnackbar("提交成功，等待审核")
+                                delay(700)
+                                    QfToast.ok("上传工具成功，等待审核")
+                            nav.popBackStack()
+                            }
+                            is ApiResult.Err -> QfToast.fail("上传工具失败", r.message)
+                        }
+                        submitting = false
+                    }
+                },
+                enabled = !submitting && name.isNotBlank() && url.isNotBlank(),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                if (submitting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp), strokeWidth = 2.dp,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("提交中…", fontWeight = FontWeight.Bold)
+                } else {
+                    Text("提交审核", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
         }
     }
 }
+@Composable
+private fun ToolUploadCard(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                    .background(BrandBlue.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, tint = BrandBlue, modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+        Spacer(Modifier.height(12.dp))
+        content()
+    }
+}
 
+/** TOOL_UPLOAD_V2: 带独立标签行的输入框 */
+@Composable
+private fun ToolField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    required: Boolean = false,
+    singleLine: Boolean = true,
+    minHeight: androidx.compose.ui.unit.Dp = 44.dp,
+    counter: String? = null,
+    keyboardType: androidx.compose.ui.text.input.KeyboardType =
+        androidx.compose.ui.text.input.KeyboardType.Text,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (required) {
+                Spacer(Modifier.width(2.dp))
+                Text("*", fontSize = 12.5.sp, color = Color(0xFFEF4444), fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.weight(1f))
+            if (counter != null) {
+                Text(counter, fontSize = 11.sp, color = Color(0xFF9A9FB0))
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            placeholder = { Text(placeholder, fontSize = 13.5.sp, color = Color(0xFFB0B5C3)) },
+            singleLine = singleLine,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboardType),
+            modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+            shape = RoundedCornerShape(11.dp),
+            textStyle = androidx.compose.ui.text.TextStyle(
+                fontSize = 13.5.sp, color = MaterialTheme.colorScheme.onSurface,
+            ),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = BrandBlue,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                cursorColor = BrandBlue,
+            ),
+        )
+    }
+}

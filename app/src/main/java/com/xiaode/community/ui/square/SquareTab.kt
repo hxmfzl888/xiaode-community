@@ -1,5 +1,10 @@
 package com.xiaode.community.ui.square
+import com.xiaode.community.ui.common.PhKind
+import com.xiaode.community.ui.common.KindPlaceholderFill
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,13 +15,16 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import com.xiaode.community.ui.theme.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,7 +47,6 @@ import com.xiaode.community.ui.common.EntranceAnimation
 import com.xiaode.community.ui.common.DotBadge
 import com.xiaode.community.ui.common.EmptyBox
 import com.xiaode.community.ui.common.LoadingBox
-import com.xiaode.community.ui.common.PullRefreshBox
 import com.xiaode.community.ui.common.XiaodeAvatar
 import com.xiaode.community.ui.common.clickableNoRipple
 import com.xiaode.community.ui.theme.BrandBlue
@@ -74,6 +81,8 @@ import com.xiaode.community.ui.common.SkeletonPostList
 import com.xiaode.community.ui.common.EmptyState
 import com.xiaode.community.ui.common.IconEmptyState
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Search
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +111,16 @@ fun SquareTab(nav: NavController) {
     // ── 应用推荐：随机拉取 10 个应用，可折叠展示 ──
     var recommendApps by remember { mutableStateOf<List<AppOut>>(emptyList()) }
     var recommendCollapsed by remember { mutableStateOf(false) }
+    // LOCAL_SHOW_V1_CONSUME: 从发帖页回来时，把新帖插到最前面
+    val consumePending = {
+        val add = com.xiaode.community.data.PendingPost.drain()
+        if (add.isNotEmpty()) {
+            add.forEach { vm.addLocalMoment(it) }
+            true
+        } else false
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) { consumePending() }
+
     LaunchedEffect(Unit) {
         val r = safeCall { Repo.api.apps(limit = 60) }
         if (r is ApiResult.Ok && r.data.isNotEmpty()) {
@@ -172,53 +191,37 @@ fun SquareTab(nav: NavController) {
             }
         },
     ) { pad ->
+        // TAB_REFRESH_V1: 下拉刷新已统一上移到 XiaodeRoot 的 QfRefreshBox，
+        // 此处不再使用 PullRefreshBox（原 ui/common/PullRefresh.kt 已弃用）。
+        // headerPx / headerExpanded 仅供头部收缩动画使用。
         val densityH = androidx.compose.ui.platform.LocalDensity.current
         val headerPx = with(densityH) { 152.dp.toPx() }
-        // collapsePx 表示“头部露出的高度”（0=收起，headerPx=完全展开）
-        // v9.7: 头部高度直接跟随手势（不再用 200ms 动画，避免拖影/卡顿感）
-        val headerH = collapsePx.coerceIn(0f, headerPx)
-        // 头部是否已完全展开（决定下拉刷新是否可用）
-        val headerExpanded = collapsePx >= headerPx - 2f
-        // v2.0: 上滑看帖时头部自动收起；回到顶部则展开
-        val firstVisible = listState.firstVisibleItemIndex
-        val firstOffset = listState.firstVisibleItemScrollOffset
-        LaunchedEffect(firstVisible, firstOffset) {
-            val scrolled = if (firstVisible > 0) headerPx else firstOffset.toFloat()
-            val target = (headerPx - scrolled).coerceIn(0f, headerPx)
-            collapsePx = target
-        }
-        Column(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // 头部：默认收起，下拉露出。搜索态时不显示头部（直接显示搜索栏）
-            if (!searchOpen) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(with(densityH) { headerH.toDp() })
-                        .clip(RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
-                        .background(MaterialTheme.colorScheme.background),
-                ) {
-                    Column {
-                        BoardTabs(board, online = onlineCount, onSwitch = { board = it }, onRank = { nav.navigate("rank") })
-                        // v2.1 标签筛选行（仅广场页显示）
-                        if (board == 0) {
-                            TagFilterRow(ui.activeTag, onPick = { vm.switchTag(it) })
-                        }
-                        Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                            Row(
-                                Modifier.fillMaxWidth().height(40.dp)
-                                    .clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { searchOpen = true }
-                                    .padding(horizontal = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Filled.Search, "搜索", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("搜索帖子 / 频道", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                            }
-                        }
+        val headerExpanded = true   // 头部已在列表里，下拉始终允许
+        // TAB_REFRESH_V1: 外层 XiaodeRoot 已统一包 QfRefreshBox（全页面刷新），
+        // 这里不再套第二层，避免双层下拉冲突。
+        // TAB_REFRESH: 全站下拉刷新触发主页重新加载
+        androidx.compose.runtime.LaunchedEffect(com.xiaode.community.ui.common.GlobalRefresh.tick) {
+            if (com.xiaode.community.ui.common.GlobalRefresh.tick > 0) {
+                com.xiaode.community.ui.common.GlobalRefresh.begin()
+                try {
+                    vm.refresh()
+                    // vm.refresh() 是非 suspend 的，等它把 refreshing 落回 false 视为完成。
+                    // 加 8 秒上限：万一请求异常没把 refreshing 复位，
+                    // 这个循环会永远转下去，end() 永不执行 -> 转圈卡死不结束。
+                    var waited = 0L
+                    while (vm.ui.value.refreshing && waited < 8000L) {
+                        kotlinx.coroutines.delay(60)
+                        waited += 60
                     }
+                } finally {
+                    com.xiaode.community.ui.common.GlobalRefresh.end()
                 }
-            } else {
+            }
+        }
+        Column(Modifier.fillMaxSize().padding(pad)) {
+        Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // HOME_HEADER_SCROLL_V2: 顶部栏已挪进列表，这里只剩搜索展开态
+            if (searchOpen) {
                 // 原地搜索栏（展开态）
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -255,17 +258,12 @@ fun SquareTab(nav: NavController) {
                 }
                 LaunchedEffect(Unit) { focusReq.requestFocus() }
             }
-            AnimatedContent(
+            // CRASH_FIX_V1: 原来用 AnimatedContent 包 LazyColumn，
+            // 会触发 SlotTable 越界崩溃（ArrayIndexOutOfBoundsException length=0 index=-5）。
+            // 换成 Crossfade —— 只做透明度过渡，不重建子树结构，稳定。
+            androidx.compose.animation.Crossfade(
                 targetState = if (searchOpen) -1 else board,
-                transitionSpec = {
-                    if (targetState > initialState) {
-                        (slideInHorizontally(tween(320)) { it } + androidx.compose.animation.fadeIn(tween(260)))
-                            .togetherWith(slideOutHorizontally(tween(320)) { -it } + androidx.compose.animation.fadeOut(tween(200)))
-                    } else {
-                        (slideInHorizontally(tween(320)) { -it } + androidx.compose.animation.fadeIn(tween(260)))
-                            .togetherWith(slideOutHorizontally(tween(320)) { it } + androidx.compose.animation.fadeOut(tween(200)))
-                    }
-                },
+                animationSpec = tween(220),
                 label = "board-switch",
                 modifier = Modifier.fillMaxSize(),
             ) { b ->
@@ -294,6 +292,11 @@ fun SquareTab(nav: NavController) {
                                 onLike = { searchScope.launch { safeCall { Repo.api.likeMoment(m.id) }; runSearch() } },
                                 onDelete = {},
                                 onOpenDetail = { searchOpen = false; nav.navigate("detail/" + m.id) },
+                                // TAG_CLICK_WIRE_V1: 点正文里的 #标签# -> 跳搜索
+                                onTagClick = { tag ->
+                                    searchOpen = false
+                                    nav.navigate("search?tag=" + android.net.Uri.encode(tag))
+                                },
                             )
                         }
                     }
@@ -311,28 +314,65 @@ fun SquareTab(nav: NavController) {
                     onAction = { nav.navigate("post") },
                 )
             } else {
-                PullRefreshBox(
-                    refreshing = ui.refreshing,
-                    onRefresh = { vm.refresh() },
-                    enabled = headerExpanded,
-                    headerMaxPx = headerPx,
-                    onPullChange = { v ->
-                        // 下拉中实时跟随手指展开头部
-                        collapsePx = v.coerceIn(0f, headerPx)
-                    },
-                    onSettle = { v ->
-                        // 松手定格：0=收起，headerPx=完全展开（修复“卡住/只收一半”）
-                        collapsePx = v.coerceIn(0f, headerPx)
-                    },
-                ) {
                 LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                    // HOME_HEADER_SCROLL_V2: 标题栏与内容连成一体，上滑时自然滚走
+                    item(key = "qf_header") {
+                        Column {
+                            BoardTabs(
+                                board,
+                                online = onlineCount,
+                                onSwitch = { board = it },
+                                onRank = { nav.navigate("rank") },
+                                onRefresh = { vm.refresh() },
+                            )
+                            if (board == 0) {
+                                TagFilterRow(ui.activeTag, onPick = { vm.switchTag(it) })
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Row(
+                                    Modifier.fillMaxWidth().height(40.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { searchOpen = true }
+                                        .padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Search, "搜索",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        "搜索帖子 / 频道",
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     if (ui.announcements.isNotEmpty()) {
                         item(key = "announce_section") {
                             AnnouncementSection(ui.announcements) { annDetail = it }
                         }
                     }
-                    if (ui.ads.isNotEmpty()) {
-                        item(key = "ad_banner") { AdBanner(ui.ads) }
+                    // ADS_OFF_V339: 用户要求取消主页广告，整块不再渲染。
+                    // AdBanner 函数保留（后台仍可下发数据，将来可一键恢复）。
+                    // HOME_ORDER_QF1: 全站置顶跑马灯（照搬清社，紧跟广告位）
+                    if (ui.pinned.isNotEmpty()) {
+                        item(key = "pinned_ticker") {
+                            QfPinnedTicker(
+                                titles = ui.pinned.map { it.title },
+                                onClick = { t ->
+                                    ui.pinned.firstOrNull { it.title == t }?.let { annDetail = it }
+                                },
+                            )
+                        }
                     }
                     // SF_POLISH_V2: 广告下方「频道 / 工具」入口，升级为品牌色卡片
                     item(key = "ad_entries") {
@@ -382,13 +422,16 @@ fun SquareTab(nav: NavController) {
                             onOpenDetail = { nav.navigate("detail/" + m.id) },
                             onOpenUser = { uid -> nav.navigate("user/" + uid) },
                             onReport = { reportTarget = m.id },
+                            // TAG_CLICK_WIRE_V1: 点正文里的 #标签# -> 跳搜索
+                            onTagClick = { tag ->
+                                nav.navigate("search?tag=" + android.net.Uri.encode(tag))
+                            },
                         )
                         }
                     }
                     if (ui.loading) item { SkeletonPostList(2) }
                     if (ui.hasMore == false && ui.moments.isNotEmpty()) item { EmptyBox("没有更多了") }
                     item { Spacer(Modifier.height(80.dp)) }
-                }
                 }
             }
             } else if (b == 1) {
@@ -398,6 +441,7 @@ fun SquareTab(nav: NavController) {
             }
             }
         }
+        }  // TAB_REFRESH_V1: Column 闭合（QfRefreshBox 已上移到 XiaodeRoot）
     }
     annDetail?.let { ann ->
         AnnouncementDialog(ann) { annDetail = null }
@@ -449,41 +493,76 @@ private fun SearchChannelRow(ch: Channel, onClick: () -> Unit) {
     }
 }
 @Composable
-private fun BoardTabs(board: Int, online: Int = 0, onSwitch: (Int) -> Unit, onRank: () -> Unit) {
+private fun BoardTabs(board: Int, online: Int = 0, onSwitch: (Int) -> Unit, onRank: () -> Unit,
+                      onRefresh: () -> Unit = {}) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     // SF_POLISH_V2: 去掉「广场/频道/工具」三 Tab（已移到广告下方入口）
     // 顶部只保留：品牌标题 + 排行榜入口 + 在线人数
+    // HOME_QF_V6: 严格照 activity_main.xml headerBar
+    //   品牌名(weight=1) 26sp bold #111111 + QQ群 52dp + 搜索 52dp
+    //   清社顶栏没有刷新按钮 / 在线人数，这里同步去掉
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            "小德社区",
-            fontSize = 21.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            letterSpacing = (-0.4).sp,
-        )
-        Spacer(Modifier.width(8.dp))
+        // DRAWER_WIRE_V1: 品牌名换成三条杠，点击打开左侧边栏
         Box(
-            Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                .background(Color(0xFF22C55E))
-        )
-        Spacer(Modifier.width(4.dp))
-        Text("${online}人在线", fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-        Spacer(Modifier.weight(1f))
-
-        // 排行榜入口：主色淡胶囊
-        Row(
-            Modifier.clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                .clickableNoRipple(onRank)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Icon(Icons.Filled.EmojiEvents, "排行榜", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("排行榜", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickableNoRipple {
+                        com.xiaode.community.ui.common.GlobalDrawer.show()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Menu,
+                    contentDescription = "\u83DC\u5355",
+                    tint = Color(0xFF111111),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+        // UI_CLEAN_V342: 顶栏去掉 bug 反馈按钮（低频功能，占位 52dp）
+        // 已移至侧边栏「遇到问题点这里」（QfSideDrawer -> support）
+        // QQ群 52dp → https://qm.qq.com/q/DvMrY5vYbe
+        Box(
+            Modifier.size(52.dp).clickableNoRipple {
+                runCatching {
+                    ctx.startActivity(
+                        android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://qm.qq.com/q/DvMrY5vYbe")
+                        )
+                    )
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            // IMG_SWAP_V1: 换成用户提供的 QQ 图标
+            Image(
+                painter = painterResource(id = com.xiaode.community.R.drawable.ic_qq),
+                contentDescription = "QQ\u7FA4",
+                // QQ_ICON_BIGGER_V339: 26dp -> 34dp（用户要求放大一点）
+                modifier = Modifier.size(34.dp),
+            )
+        }
+        // 搜索 52dp
+        Box(
+            Modifier.size(52.dp).clickableNoRipple(onRank),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Search, "\u641C\u7D22",
+                tint = Color(0xFF1B1F23),
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
@@ -577,7 +656,7 @@ private fun ChannelDot(label: String, selected: Boolean, hasDot: Boolean, onClic
                 )
             }
             if (hasDot) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFF44336)).align(Alignment.TopEnd))
+                Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFFEF4444)).align(Alignment.TopEnd))
             }
         }
         Spacer(Modifier.height(3.dp))
@@ -594,36 +673,113 @@ internal fun extractId(json: String): Int =
 /** 举报弹窗 */
 @Composable
 internal fun ReportDialog(onDismiss: () -> Unit, onSubmit: (reason: String, detail: String) -> Unit) {
-    val reasons = listOf("垃圾广告", "色情低俗", "违法违规", "血腥暴力", "人身攻击", "其他")
+    // REPORT_UI_V2: 网格卡片式举报弹窗，更清晰直观
+    val reasons = listOf(
+        "垃圾广告" to "\uD83D\uDCE2",
+        "色情低俗" to "\uD83D\uDD1E",
+        "违法违规" to "\u2696\uFE0F",
+        "血腥暴力" to "\uD83D\uDCA5",
+        "人身攻击" to "\uD83D\uDCAC",
+        "其他" to "\u2026",
+    )
     var selected by remember { mutableStateOf(0) }
     var detail by remember { mutableStateOf("") }
     com.xiaode.community.ui.common.DsBottomSheet(
         visible = true,
         onDismiss = onDismiss,
         title = "举报内容",
-        subtitle = "请选择举报原因，我们会尽快处理",
+        subtitle = "请选择举报原因，我们会尽快核实处理",
     ) {
-        reasons.forEachIndexed { i, r ->
-            com.xiaode.community.ui.common.SheetRadioRow(
-                text = r,
-                selected = selected == i,
-                onClick = { selected = i },
-            )
+        // 两列网格
+        Column(Modifier.fillMaxWidth()) {
+            reasons.chunked(2).forEach { rowItems ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rowItems.forEach { (label, emoji) ->
+                        val idx = reasons.indexOfFirst { it.first == label }
+                        val on = selected == idx
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                                .background(
+                                    if (on) com.xiaode.community.ui.theme.DS.Colors.danger.copy(alpha = 0.10f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                )
+                                .border(
+                                    width = if (on) 1.5.dp else 1.dp,
+                                    color = if (on) com.xiaode.community.ui.theme.DS.Colors.danger
+                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f),
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+                                )
+                                .clickable { selected = idx }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(emoji, fontSize = 15.sp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (on) com.xiaode.community.ui.theme.DS.Colors.danger
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    // 奇数项补齐
+                    if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
-        Spacer(Modifier.height(8.dp))
+
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("补充说明", fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(6.dp))
+            Text("选填", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            Spacer(Modifier.weight(1f))
+            Text("${detail.length}/200", fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+        }
+        Spacer(Modifier.height(6.dp))
         OutlinedTextField(
             value = detail,
-            onValueChange = { detail = it },
-            label = { Text("补充说明（选填）") },
+            onValueChange = { if (it.length <= 200) detail = it },
+            placeholder = { Text("可补充具体的违规细节，便于我们核实", fontSize = 12.5.sp) },
             modifier = Modifier.fillMaxWidth(),
-            minLines = 2,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(
-                com.xiaode.community.ui.theme.DS.Radius.sm
+            minLines = 3,
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = com.xiaode.community.ui.theme.DS.Colors.danger.copy(alpha = 0.6f),
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
             ),
         )
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("\u2139\uFE0F", fontSize = 11.sp)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "恶意举报可能导致你的账号被限制，请如实填写",
+                fontSize = 10.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+            )
+        }
+
         Spacer(Modifier.height(14.dp))
         Button(
-            onClick = { onSubmit(reasons[selected], detail) },
+            onClick = { onSubmit(reasons[selected].first, detail) },
             modifier = Modifier.fillMaxWidth().height(46.dp),
             shape = androidx.compose.foundation.shape.RoundedCornerShape(
                 com.xiaode.community.ui.theme.DS.Radius.pill
@@ -633,7 +789,7 @@ internal fun ReportDialog(onDismiss: () -> Unit, onSubmit: (reason: String, deta
                 contentColor = Color.White,
             ),
         ) {
-            Text("提交举报", fontWeight = FontWeight.Medium)
+            Text("提交举报", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
     }
 }
@@ -673,7 +829,8 @@ private fun AppRecommendSection(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(apps.size) { i ->
+                    // BUGFIX: 补 key，避免 LazyRow 复用错位（清社源码同类踩坑）
+                    items(apps.size, key = { i -> "app_${apps[i].id}" }) { i ->
                         val a = apps[i]
                         Column(
                             Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(a) }.padding(vertical = 4.dp),
@@ -684,7 +841,7 @@ private fun AppRecommendSection(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (a.icon.isBlank()) {
-                                    Text(a.name.take(1), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                    KindPlaceholderFill(PhKind.APP)
                                 } else {
                                     AsyncImage(
                                         model = ApiClient.absUrl(a.icon), contentDescription = a.name,
@@ -741,7 +898,8 @@ private fun ToolRecommendSection(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(tools.size) { i ->
+                    // BUGFIX: 补 key
+                    items(tools.size, key = { i -> "tool_${tools[i].id}" }) { i ->
                         val t = tools[i]
                         Column(
                             Modifier.width(76.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(t) }.padding(vertical = 4.dp),
@@ -752,7 +910,7 @@ private fun ToolRecommendSection(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (t.cover.isBlank()) {
-                                    Text(t.name.take(1), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                                    KindPlaceholderFill(PhKind.TOOL)
                                 } else {
                                     AsyncImage(
                                         model = ApiClient.absUrl(t.cover), contentDescription = t.name,
@@ -775,6 +933,8 @@ private fun ToolRecommendSection(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AdBanner(ads: List<AdOut>, modifier: Modifier = Modifier) {
+    // AD_SIZE_BACK_V1: 尺寸改回原来的样子（用户反馈 196dp 太高大不舒服）
+    //   卡片圆角 18dp、图框 180dp、图框圆角 12dp、指示点在图片下方
     if (ads.isEmpty()) return
     val uriHandler = LocalUriHandler.current
     val pagerState = rememberPagerState(pageCount = { ads.size })
@@ -793,44 +953,49 @@ private fun AdBanner(ads: List<AdOut>, modifier: Modifier = Modifier) {
         shape = RoundedCornerShape(18.dp),
         elevation = CardDefaults.cardElevation(0.dp),
     ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Box(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(180.dp)
-                .clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                val ad = ads[page]
-                AsyncImage(
-                    model = ApiClient.absUrl(ad.image),
-                    contentDescription = ad.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            if (ad.link.isNotBlank()) {
-                                try { uriHandler.openUri(ad.link) } catch (_: Exception) {}
-                            }
-                        },
-                )
-            }
-        }
-        if (ads.size > 1) {
-            Spacer(Modifier.height(6.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Box(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(180.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant),
             ) {
-                repeat(ads.size) { i ->
-                    Box(
-                        Modifier.padding(horizontal = 3.dp).size(if (i == pagerState.currentPage) 7.dp else 5.dp)
-                            .clip(CircleShape)
-                            .background(if (i == pagerState.currentPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant),
+                HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    val ad = ads[page]
+                    AsyncImage(
+                        model = ApiClient.absUrl(ad.image),
+                        contentDescription = ad.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (ad.link.isNotBlank()) {
+                                    try { uriHandler.openUri(ad.link) } catch (_: Exception) {}
+                                }
+                            },
                     )
+                }
+            }
+            if (ads.size > 1) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(ads.size) { i ->
+                        Box(
+                            Modifier.padding(horizontal = 3.dp)
+                                .size(if (i == pagerState.currentPage) 7.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (i == pagerState.currentPage) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                        )
+                    }
                 }
             }
         }
     }
-}
 }
 
 /** 公告区（折叠）：只露第一条，向下可滚动查看，点击某条全屏 */
